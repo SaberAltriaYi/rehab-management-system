@@ -23,6 +23,18 @@ CREATE TABLE IF NOT EXISTS owner_sessions (
   step_up_until INTEGER NOT NULL DEFAULT 0,
   mfa_failure_count INTEGER NOT NULL DEFAULT 0
 );
+-- Owner MFA authorization for a local desktop password recovery.
+-- Never store a recovery code, device challenge or password in plaintext.
+CREATE TABLE IF NOT EXISTS core_admin_recovery_grants (
+  token_hash TEXT PRIMARY KEY,
+  challenge_hash TEXT NOT NULL,
+  issued_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  consumed_at INTEGER,
+  actor TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS core_admin_recovery_issued_idx
+  ON core_admin_recovery_grants(issued_at);
 CREATE TABLE IF NOT EXISTS signing_keys (
   kid TEXT PRIMARY KEY,
   public_pem TEXT NOT NULL,
@@ -38,10 +50,16 @@ CREATE TABLE IF NOT EXISTS applications (
   installation_uuid TEXT NOT NULL UNIQUE,
   installation_public_pem TEXT NOT NULL,
   organization TEXT NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('PENDING','APPROVED','REJECTED')),
+  status TEXT NOT NULL CHECK (status IN ('PENDING','NEEDS_INFO','APPROVED','REJECTED')),
   submitted_at INTEGER NOT NULL,
   decision_at INTEGER,
-  decision_reason TEXT
+  decision_reason TEXT,
+  source TEXT NOT NULL DEFAULT 'installation',
+  contact_name TEXT,
+  contact_phone TEXT,
+  contact_email TEXT,
+  region TEXT,
+  note TEXT
 );
 CREATE TABLE IF NOT EXISTS entitlements (
   tenant_uuid TEXT PRIMARY KEY,
@@ -112,6 +130,41 @@ export class OwnerLicenseStore {
       .some(column => column.name === 'mfa_failure_count')) {
       this.db.exec('ALTER TABLE owner_sessions ADD COLUMN mfa_failure_count INTEGER NOT NULL DEFAULT 0')
     }
+    const applicationColumns = this.db.prepare('PRAGMA table_info(applications)').all().map(column => column.name)
+    const applicationAdditions = [
+      ['rule_version', "TEXT NOT NULL DEFAULT 'LEGACY'"],
+      ['activation_hash', 'TEXT'], ['activation_expires_at', 'INTEGER'],
+      ['activation_consumed_at', 'INTEGER'], ['activation_failures', 'INTEGER NOT NULL DEFAULT 0'],
+      ['verification_ref', 'TEXT'], ['verification_channel', 'TEXT'], ['verified_at', 'INTEGER'],
+      ['dedicated_package_id', 'INTEGER'],
+      ['service_states_json', 'TEXT'], ['activation_started_at', 'INTEGER'],
+      ['bound_admin_username', 'TEXT'], ['bound_admin_password_hash', 'TEXT'],
+      ['source', "TEXT NOT NULL DEFAULT 'installation'"],
+      ['contact_name', 'TEXT'],
+      ['contact_phone', 'TEXT'],
+      ['contact_email', 'TEXT'],
+      ['application_kind', "TEXT NOT NULL DEFAULT 'ORGANIZATION'"],
+      ['request_key_hash', 'TEXT'],
+      ['status_token_hash', 'TEXT'],
+      ['region', 'TEXT'],
+      ['note', 'TEXT'],
+      ['provisioning_status', "TEXT NOT NULL DEFAULT 'NOT_CONFIGURED'"],
+      ['provisioning_id', 'TEXT'],
+      ['provisioning_error', 'TEXT'],
+      ['provisioning_started_at', 'INTEGER'],
+      ['main_tenant_id', 'INTEGER'],
+      ['notification_status', "TEXT NOT NULL DEFAULT 'NOT_CONFIGURED'"],
+      ['notification_error', 'TEXT'],
+      ['notification_provider_id', 'TEXT'],
+      ['notification_attempted_at', 'INTEGER'],
+      ['core_sync_status', "TEXT NOT NULL DEFAULT 'NOT_REQUIRED'"],
+      ['core_sync_error', 'TEXT']
+    ]
+    for (const [name, definition] of applicationAdditions) {
+      if (!applicationColumns.includes(name)) this.db.exec(`ALTER TABLE applications ADD COLUMN ${name} ${definition}`)
+    }
+    this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS applications_request_key_hash_unique
+      ON applications(request_key_hash) WHERE request_key_hash IS NOT NULL`)
     if (process.platform !== 'win32') {
       for (const ext of ['', '-wal', '-shm']) {
         if (existsSync(dest + ext)) chmodSync(dest + ext, 0o600)

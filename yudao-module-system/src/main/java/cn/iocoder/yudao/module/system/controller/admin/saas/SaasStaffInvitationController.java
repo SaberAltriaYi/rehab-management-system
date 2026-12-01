@@ -14,6 +14,7 @@ import javax.validation.constraints.*;
 import lombok.Data;
 import java.util.*;
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
+import static cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId;
 @RestController @Validated
 @RequestMapping("/system/saas/staff-invitations")
 @ConditionalOnProperty(name="yudao.deployment.mode",havingValue="saas")
@@ -32,11 +33,20 @@ public class SaasStaffInvitationController {
     @ApiAccessLog(requestEnable=false,responseEnable=false)
     @RateLimiter(time=60,count=6,keyResolver=ClientIpRateLimiterKeyResolver.class)
     public CommonResult<Long> accept(@Valid @RequestBody Enrollment request){return success(service.accept(request.token,request.username,request.password,request.nickname));}
+    @PostMapping("/accept-existing") @PreAuthorize("isAuthenticated()")
+    @ApiAccessLog(requestEnable=false,responseEnable=false)
+    @RateLimiter(time=60,count=6,keyResolver=ClientIpRateLimiterKeyResolver.class)
+    public CommonResult<Long> acceptExisting(@Valid @RequestBody ExistingEnrollment request) {
+        return success(service.acceptExisting(request.token,getLoginUserId()));
+    }
     @Data public static class Recipient {@NotBlank @Email @Size(max=50) private String email;}
     @Data public static class Enrollment {
         @NotBlank @Pattern(regexp="[A-Za-z0-9_-]{43}") @lombok.ToString.Exclude private String token;
         @NotBlank @Pattern(regexp="[a-zA-Z0-9]{4,30}") private String username;
         @NotBlank @Size(min=12,max=16) @lombok.ToString.Exclude private String password;
         @NotBlank @Size(max=30) private String nickname;
+    }
+    @Data public static class ExistingEnrollment {
+        @NotBlank @Pattern(regexp="[A-Za-z0-9_-]{43}") @lombok.ToString.Exclude private String token;
     }
 }

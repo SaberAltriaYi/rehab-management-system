@@ -14,7 +14,8 @@ public class SaasTenantAdministrator {
         LoginUser user=SecurityFrameworkUtils.getLoginUser();
         Long tenant=TenantContextHolder.getTenantId();
         if(user==null || tenant==null || tenant<=0 || TenantContextHolder.isIgnore()
-                || !Integer.valueOf(2).equals(user.getUserType()) || !Objects.equals(tenant,user.getTenantId()))
+                || !Integer.valueOf(2).equals(user.getUserType()) || !Objects.equals(tenant,user.getTenantId())
+                || (user.getVisitTenantId()!=null && !Objects.equals(tenant,user.getVisitTenantId())))
             throw new AccessDeniedException("机构管理员身份验证失败");
         Integer count=jdbc.queryForObject("SELECT COUNT(*) FROM system_user_role ur "
                 + "JOIN system_role r ON r.id=ur.role_id AND r.tenant_id=ur.tenant_id "

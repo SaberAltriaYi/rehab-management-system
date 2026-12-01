@@ -63,6 +63,17 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
     @Autowired(required = false)
     private TenantLicenseGuard tenantLicenseGuard;
 
+    @org.springframework.beans.factory.annotation.Value("${yudao.deployment.mode:enterprise}")
+    private String deploymentMode;
+
+    private void requireSaasEnabledAdmin(Long tenant, Long userId, Integer userType) {
+        if (!"saas".equals(deploymentMode) || !UserTypeEnum.ADMIN.getValue().equals(userType)) return;
+        if (tenant == null || userId == null) throw exception0(401, "管理员账号已停用");
+        AdminUserDO user = TenantUtils.execute(tenant, () -> adminUserService.getUser(userId));
+        if (user == null || !tenant.equals(user.getTenantId()) || !CommonStatusEnum.isEnable(user.getStatus()))
+            throw exception0(401, "管理员账号已停用");
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public OAuth2AccessTokenDO createAccessToken(Long userId, Integer userType, String clientId, List<String> scopes) {
@@ -88,6 +99,8 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
         if (tenantLicenseGuard != null) {
             tenantLicenseGuard.requireTenant(refreshTokenDO.getTenantId());
         }
+
+        requireSaasEnabledAdmin(refreshTokenDO.getTenantId(), refreshTokenDO.getUserId(), refreshTokenDO.getUserType());
 
         // 校验 Client 匹配
         OAuth2ClientDO clientDO = oauth2ClientService.validOAuthClientFromCache(clientId);
@@ -158,6 +171,7 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
                 }
             }
         }
+        requireSaasEnabledAdmin(accessTokenDO.getTenantId(), accessTokenDO.getUserId(), accessTokenDO.getUserType());
         return accessTokenDO;
     }
 
@@ -177,11 +191,10 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void removeAccessToken(Long userId, Integer userType) {
         List<OAuth2AccessTokenDO> accessTokens = oauth2AccessTokenMapper.selectListByUserIdAndUserType(userId, userType);
-        if (CollUtil.isEmpty(accessTokens)) {
-            return;
-        }
+        if (accessTokens == null) accessTokens = Collections.emptyList();
         accessTokens.forEach(accessToken -> {
             // 删除访问令牌
             oauth2AccessTokenMapper.deleteById(accessToken.getId());
@@ -189,6 +202,8 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
             // 删除刷新令牌
             oauth2RefreshTokenMapper.deleteByRefreshToken(accessToken.getRefreshToken());
         });
+        // Orphan refresh tokens must not revive a disabled account after re-enable.
+        oauth2RefreshTokenMapper.deleteByUserIdAndUserType(userId, userType);
     }
 
     @Override

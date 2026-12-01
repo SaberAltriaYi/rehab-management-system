@@ -7,6 +7,16 @@
         <el-button type="primary" plain v-hasPermi="['rehab:motion:query']" @click="push(`/rehab/motion?patientId=${id}`)">
           动作评估
         </el-button>
+        <el-button
+          type="primary"
+          plain
+          v-hasPermi="['rehab:hep:feedback:review']"
+          @click="push({path:'/rehab/hep/console',query:{patientId:String(id),episodeId:String(detail?.currentEpisode?.id || '')}})"
+        >HEP 家庭训练</el-button>
+        <el-button type="success" plain
+          v-hasPermi="['rehab:patient:app-invite']"
+          :disabled="detail?.currentEpisode?.status !== 'active' || !detail?.patient?.phone"
+          @click="inviteHomeTraining">邀请家庭训练</el-button>
         <el-button type="primary" v-hasPermi="['rehab:patient:assign']" @click="openAssign">分配</el-button>
         <el-button type="primary" v-hasPermi="['rehab:patient:transfer']" @click="openTransfer">转交</el-button>
         <el-button type="primary" v-hasPermi="['rehab:patient:bind-crm']" @click="openBindCrm">CRM 绑定</el-button>
@@ -18,12 +28,25 @@
         <el-skeleton-item variant="rect" style="height: 180px" />
       </template>
       <template #default>
+        <el-alert
+          v-if="detail?.patient?.dataOrigin && detail.patient.dataOrigin !== 'REAL'"
+          class="mb-12px"
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="
+            detail.patient.dataOrigin === 'SYNTHETIC_ARCHIVED'
+              ? '已归档模拟资料：原记录保留，可由获授权管理员恢复；不计入业务统计。'
+              : '模拟数据／非临床用途：仅供软件验收，不计入业务统计。'
+          "
+        />
         <el-row :gutter="12" class="mb-12px">
           <el-col :span="16">
             <el-card shadow="never">
               <template #header>基本信息</template>
               <el-descriptions :column="2" border>
                 <el-descriptions-item label="患者编号">{{ detail?.patient?.patientNo || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="数据来源">{{ detail?.patient?.dataOrigin || '旧版后端未提供' }}</el-descriptions-item>
                 <el-descriptions-item label="姓名">{{ detail?.patient?.name || '-' }}</el-descriptions-item>
                 <el-descriptions-item label="性别">
                   <dict-tag :type="DICT_TYPE.SYSTEM_USER_SEX" :value="detail?.patient?.gender ?? ''" />
@@ -70,6 +93,12 @@
         </el-row>
 
         <el-tabs v-model="activeTab">
+          <el-tab-pane label="健康档案" name="healthIntake" lazy>
+            <HealthIntake v-if="detail?.patient?.id" :key="id" :patient-id="id" :episode-id="Number(detail?.currentEpisode?.id)||undefined" />
+          </el-tab-pane>
+          <el-tab-pane v-if="canClinicalHep && detail?.currentEpisode?.id" label="家庭训练处方" name="hepPrescription" lazy>
+            <HepClinicalCourse :key="`${id}:${detail.currentEpisode.id}`" :patient-id="id" :episode-id="Number(detail.currentEpisode.id)" />
+          </el-tab-pane>
           <el-tab-pane label="Episode 列表" name="episode">
             <el-table :data="episodeList" stripe>
               <el-table-column label="episode_no" prop="episodeNo" min-width="150" />
@@ -131,10 +160,14 @@
                     type="primary"
                     link
                     v-hasPermi="['rehab:assessment:generate-report']"
+                    :loading="isGeneratingReport(scope.row.id)"
                     @click="handleGenerateReport(scope.row)"
                   >
                     生成报告
                   </el-button>
+                  <el-button v-if="hasUncertainReport(scope.row.id)" type="warning" link
+                    v-hasPermi="['rehab:assessment:generate-report']" :disabled="isGeneratingReport(scope.row.id)"
+                    @click="resetPendingReport(scope.row.id)">核对后重置</el-button>
                   <el-button type="primary" link v-hasPermi="['rehab:plan:create']" @click="createPlanFromAssessment(scope.row)">
                     创建计划
                   </el-button>
@@ -269,7 +302,7 @@
             </el-table>
           </el-tab-pane>
 
-          <el-tab-pane label="打卡记录" name="checkin">
+          <el-tab-pane label="训练与打卡记录" name="checkin">
             <el-form :inline="true" :model="checkinQuery" class="-mb-15px" label-width="80px">
               <el-form-item label="计划">
                 <el-select v-model="checkinQuery.planId" clearable filterable class="!w-260px" @change="loadCheckinList">
@@ -288,8 +321,13 @@
                 <el-button @click="loadCheckinList">刷新</el-button>
               </el-form-item>
             </el-form>
+            <div class="mt-12px mb-8px font-bold">主系统打卡</div>
             <el-table :data="checkinList" stripe>
               <el-table-column label="日期" prop="checkinDate" min-width="110" />
+              <el-table-column label="来源" min-width="130"><template #default="{row}">{{row.clinicSession?'院内训练':row.courseAttendance?'课程签到':'既有打卡'}}</template></el-table-column>
+              <el-table-column label="疗程" prop="episodeId" min-width="100" />
+              <el-table-column label="来源评估" min-width="110"><template #default="{row}"><el-button v-if="row.sourceAssessmentId" link @click="openAssessmentDetail(row.sourceAssessmentId)">{{row.sourceAssessmentId}}</el-button><span v-else>未关联</span></template></el-table-column>
+              <el-table-column label="患者反馈" prop="patientFeedback" min-width="160" show-overflow-tooltip />
               <el-table-column label="计划" prop="planNo" min-width="150" />
               <el-table-column label="角色" prop="submitRoleType" min-width="100" />
               <el-table-column label="提交人" prop="submitterName" min-width="120" />
@@ -306,6 +344,25 @@
                 </template>
               </el-table-column>
             </el-table>
+            <div v-if="canViewHep" class="mt-20px">
+              <div class="flex items-center justify-between mb-8px">
+                <span class="font-bold">当前疗程 · 家庭训练完成记录</span>
+                <el-button @click="loadHepCheckins">刷新家庭训练</el-button>
+              </div>
+              <el-alert v-if="hepCheckinError" type="warning" :closable="false" :title="hepCheckinError" />
+              <el-table v-loading="hepCheckinLoading" :data="hepCheckinList" stripe>
+                <el-table-column label="训练日期" prop="checkinDate" />
+                <el-table-column label="来源"><template #default>HEP 家庭训练</template></el-table-column>
+                <el-table-column label="训练状态"><template #default>已完成</template></el-table-column>
+                <el-table-column label="操作" min-width="150">
+                  <template #default="{ row }">
+                    <el-button v-if="canViewHepFeedback" type="primary" link @click="openHepFeedback(row)">查看患者反馈</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <el-pagination v-model:current-page="hepCheckinPage" :page-size="20" :total="hepCheckinTotal"
+                layout="prev, pager, next, total" @current-change="loadHepCheckins" />
+            </div>
           </el-tab-pane>
 
           <el-tab-pane label="进度追踪" name="progress">
@@ -432,6 +489,19 @@
 
   <AssignTherapistDialog ref="assignDialogRef" @success="load" />
   <BindCrmDialog ref="bindCrmDialogRef" @success="load" />
+
+  <Dialog v-model="homeInviteVisible" title="家庭训练邀请（仅显示一次）" width="640px"
+    @closed="homeInviteLink = ''">
+    <el-alert type="warning" :closable="false"
+      title="该邀请只能由患者本人使用有效短信验证兑换。请通过可信渠道交付；不要转发到公开群聊。二维码仅在单独获准的手机可访问 HTTPS 地址配置后提供。" />
+    <div class="mt-12px">已确认患者：{{ detail?.patient?.patientNo || '-' }} ·
+      当前疗程：{{ detail?.currentEpisode?.episodeNo || '-' }}</div>
+    <el-input class="mt-12px" :model-value="homeInviteLink" type="textarea"
+      :rows="3" readonly autocomplete="off" />
+    <el-alert v-if="homeInviteLocalOnly" class="mt-12px" type="info" :closable="false"
+      title="这是 Mac1 本机浏览器验证地址（127.0.0.1），不能当作实体手机可扫码地址。" />
+    <el-button class="mt-12px" type="primary" @click="copyHomeInvite">复制一次性邀请链接</el-button>
+  </Dialog>
 
   <Dialog v-model="previewVisible" title="报告预览" width="70%">
     <div class="preview-wrap" v-html="previewHtml"></div>
@@ -576,6 +646,22 @@
     </template>
   </Dialog>
 
+  <Dialog v-model="hepFeedback.visible" title="本次家庭训练 · 患者反馈" width="700px">
+    <div v-loading="hepFeedback.loading">
+      <el-alert v-if="hepFeedback.error" type="warning" :closable="false" :title="hepFeedback.error" />
+      <template v-else-if="hepFeedback.loaded">
+        <el-empty v-if="!hepFeedback.rows.length" description="本次训练尚无患者反馈" />
+        <el-card v-for="row in hepFeedback.rows" :key="row.id" class="mb-12px" shadow="never">
+          <el-descriptions :column="1" border>
+            <el-descriptions-item label="提交时间">{{ row.submittedAt ? dayjs(row.submittedAt).format('YYYY-MM-DD HH:mm:ss') : '未记录' }}</el-descriptions-item>
+            <el-descriptions-item label="患者反馈"><div class="whitespace-pre-wrap">{{ row.note || '未填写正文' }}</div></el-descriptions-item>
+            <el-descriptions-item label="处理状态">{{ row.reviewStatus === 'REVIEWED' ? '已审核' : row.reviewStatus === 'PENDING' ? '待审核' : '未记录' }}</el-descriptions-item>
+            <el-descriptions-item v-if="row.reviewStatus === 'REVIEWED'" label="审核结果">{{ hepReviewDecisionLabel(row.reviewDecision) }}</el-descriptions-item>
+          </el-descriptions>
+        </el-card>
+      </template>
+    </div>
+  </Dialog>
   <Dialog v-model="executionDialog.visible" title="任务执行明细" width="860px">
     <el-table :data="executionDialog.items" stripe>
       <el-table-column label="任务" prop="taskName" min-width="160" />
@@ -621,6 +707,7 @@
 
 <script lang="ts" setup>
 import dayjs from 'dayjs'
+import { useReportGeneration } from '@/hooks/web/useReportGeneration'
 import { DICT_TYPE } from '@/utils/dict'
 import download from '@/utils/download'
 import { getRehabEpisodePage } from '@/api/rehab/episode'
@@ -628,7 +715,6 @@ import { getRehabAssessmentPage } from '@/api/rehab/assessment'
 import {
   exportRehabReportDocx,
   exportRehabReportPdf,
-  generateRehabReport,
   getRehabReportPage,
   previewRehabReport
 } from '@/api/rehab/report'
@@ -649,8 +735,14 @@ import {
 import {
   createRehabCheckinManual,
   getRehabCheckinPage,
+  getRehabUnifiedCheckinPage,
+  getRehabHepSessionFeedback,
   getRehabCheckinTaskExecutions
 } from '@/api/rehab/checkin'
+import { checkPermi } from '@/utils/permission'
+import HepClinicalCourse from './HepClinicalCourse.vue'
+import HealthIntake from './HealthIntake.vue'
+import { useUserStore } from '@/store/modules/user'
 import { getRehabProgressPage, recalculateRehabProgress } from '@/api/rehab/progress'
 import {
   acknowledgeRehabTrigger,
@@ -666,7 +758,8 @@ import {
   getRehabAiOutputPage,
   RehabAiGenerateRespVO
 } from '@/api/rehab/ai'
-import { getRehabPatient, RehabPatientDetailVO } from '@/api/rehab/patient'
+import { getRehabPatient, RehabPatientDetailVO, issueRehabPatientHomeInvitation } from '@/api/rehab/patient'
+import { getTenantId } from '@/utils/auth'
 import {
   ASSESSMENT_TYPE_OPTIONS,
   getAssessmentTypeLabel
@@ -680,11 +773,60 @@ const AI_ENABLED = import.meta.env.VITE_REHAB_AI_ENABLED === 'true'
 const route = useRoute()
 const { push } = useRouter()
 const message = useMessage()
+const { generateReport: runGenerateReport, isGeneratingReport, hasUncertainReport, resetPendingReport } = useReportGeneration()
 
 const id = computed(() => Number(route.params.id))
 const loading = ref(false)
 const detail = ref<RehabPatientDetailVO>()
-const activeTab = ref('episode')
+const homeInviteVisible = ref(false)
+const homeInviteLink = ref('')
+const homeInviteLocalOnly = ref(true)
+const patientHomeBase = String(import.meta.env.VITE_HEP_PATIENT_ENTRY_URL || 'http://127.0.0.1:5191/')
+async function inviteHomeTraining() {
+  if (!detail.value?.patient?.phone) {
+    message.warning('患者缺少已确认的手机号，请先由授权人员完善患者档案')
+    return
+  }
+  if (detail.value?.currentEpisode?.status !== 'active') {
+    message.warning('患者缺少有效的当前疗程，请先建立并启用 Episode')
+    return
+  }
+  const tenant = Number(getTenantId())
+  if (!Number.isSafeInteger(tenant) || tenant <= 0) {
+    message.error('无法确认当前机构，请重新登录')
+    return
+  }
+  try {
+    const base = new URL(patientHomeBase)
+    const localOnly = base.protocol === 'http:' &&
+      ['127.0.0.1', 'localhost'].includes(base.hostname)
+    if ((!localOnly && base.protocol !== 'https:') ||
+        base.username || base.password || base.search || base.hash) {
+      message.error('患者入口地址尚未配置为受信任的 HTTPS 地址')
+      return
+    }
+    const invitation = await issueRehabPatientHomeInvitation(id.value)
+    // UniApp H5 uses hash routing. Carry the one-time capability entirely
+    // after #; it must never be sent to the server in an HTTP request.
+    homeInviteLink.value = base.origin + '/#/pages/access/index?tenant='
+      + tenant + '&invite=' + invitation.invitationCode
+    homeInviteLocalOnly.value = localOnly
+    homeInviteVisible.value = true
+  } catch {
+    homeInviteLink.value = ''
+    message.error('邀请创建失败：请检查机构 HEP 授权、患者手机号、有效 Episode 及负责治疗师分配关系')
+  }
+}
+async function copyHomeInvite() {
+  if (!homeInviteLink.value) return
+  try {
+    await navigator.clipboard.writeText(homeInviteLink.value)
+    message.success('已复制一次性患者邀请，请仅交付本人')
+  } catch {
+    message.warning('浏览器不允许自动复制，请在框中手动复制')
+  }
+}
+const activeTab = ref('healthIntake')
 
 const episodeList = ref<any[]>([])
 const assessmentList = ref<any[]>([])
@@ -692,6 +834,24 @@ const reportList = ref<any[]>([])
 const planList = ref<any[]>([])
 const taskList = ref<any[]>([])
 const checkinList = ref<any[]>([])
+const canViewHep = computed(() => checkPermi(['rehab:checkin:view']) &&
+  checkPermi(['rehab:hep:feedback:review']))
+const clinicalUser=useUserStore()
+const canClinicalHep=computed(()=>checkPermi(['rehab:hep:prescription:create','rehab:hep:prescription:issue']) ||
+  (checkPermi(['rehab:patient:assign']) && clinicalUser.getRoles.some(r=>['tenant_admin','super_admin'].includes(r))))
+const canViewHepFeedback = computed(() => canViewHep.value && checkPermi(['rehab:checkin:detail']))
+const hepCheckinList = ref<any[]>([])
+const hepCheckinPage = ref(1)
+const hepCheckinTotal = ref(0)
+const hepCheckinLoading = ref(false)
+const hepCheckinError = ref('')
+const hepFeedback = reactive({ visible: false, loading: false, loaded: false, error: '', rows: [] as any[] })
+const hepReviewDecisionLabel = (decision: string) => {
+  const labels: Record<string, string> = { FEEDBACK_ACKNOWLEDGED: '已知悉', FEEDBACK_FOLLOW_UP: '需要随访', FEEDBACK_PLAN_ADJUSTMENT: '需要调整计划' }
+  return labels[decision] || '未记录'
+}
+let hepListRequest = 0
+let hepFeedbackRequest = 0
 const progressList = ref<any[]>([])
 const triggerList = ref<any[]>([])
 const aiOutputList = ref<any[]>([])
@@ -807,6 +967,49 @@ const loadCheckinList = async () => {
   checkinList.value = data.list || []
 }
 
+const loadHepCheckins = async () => {
+  const request = ++hepListRequest
+  const patientId = id.value
+  const episodeId = detail.value?.currentEpisode?.id
+  hepCheckinList.value = []
+  hepCheckinTotal.value = 0
+  hepCheckinError.value = ''
+  hepCheckinLoading.value = false
+  if (!canViewHep.value || !patientId || !episodeId) return
+  hepCheckinLoading.value = true
+  try {
+    const result = await getRehabUnifiedCheckinPage({
+      pageNo: hepCheckinPage.value, pageSize: 20, patientId, episodeId, source: 'HEP'
+    })
+    if (request !== hepListRequest || patientId !== id.value || episodeId !== detail.value?.currentEpisode?.id) return
+    hepCheckinList.value = result.list || []
+    hepCheckinTotal.value = result.total || 0
+  } catch {
+    if (request === hepListRequest) hepCheckinError.value = '家庭训练记录暂不可读取，请检查权限或服务状态后重试。'
+  } finally {
+    if (request === hepListRequest) hepCheckinLoading.value = false
+  }
+}
+
+const openHepFeedback = async (row: any) => {
+  if (!canViewHepFeedback.value || Number(row.patientId) !== id.value ||
+      Number(row.episodeId) !== Number(detail.value?.currentEpisode?.id)) return
+  const request = ++hepFeedbackRequest
+  const patientId = id.value
+  const episodeId = detail.value?.currentEpisode?.id
+  Object.assign(hepFeedback, { visible: true, loading: true, loaded: false, error: '', rows: [] })
+  try {
+    const rows = await getRehabHepSessionFeedback(row.eventId)
+    if (request !== hepFeedbackRequest || patientId !== id.value || episodeId !== detail.value?.currentEpisode?.id) return
+    hepFeedback.rows = rows
+    hepFeedback.loaded = true
+  } catch {
+    if (request === hepFeedbackRequest) hepFeedback.error = '反馈暂不可读取；无法确认是否已提交。'
+  } finally {
+    if (request === hepFeedbackRequest) hepFeedback.loading = false
+  }
+}
+
 const loadProgressList = async () => {
   if (!id.value) return
   const data = await getRehabProgressPage({
@@ -901,7 +1104,15 @@ const openBindCrm = () => {
 }
 
 const openCreateAssessment = () => {
-  push(`/rehab/assessment/create?patientId=${id.value}`)
+  if (Number(detail.value?.patient?.id) !== id.value) return
+  const episodeId = assessmentQuery.episodeId ?? detail.value?.currentEpisode?.id
+  push({
+    path: '/rehab/assessment/create',
+    query: {
+      patientId: String(id.value),
+      ...(episodeId ? { episodeId: String(episodeId) } : {})
+    }
+  })
 }
 
 const openAssessmentDetail = (assessmentId: number) => {
@@ -909,10 +1120,7 @@ const openAssessmentDetail = (assessmentId: number) => {
 }
 
 const handleGenerateReport = async (row: any) => {
-  await message.confirm(`确认基于评估 ${row.assessmentNo} 生成报告吗？`)
-  await generateRehabReport({ assessmentId: row.id })
-  message.success('报告生成成功')
-  await loadReportList()
+  if (await runGenerateReport(row.id)) await loadReportList()
 }
 
 const createPlanFromAssessment = (row: any) => {
@@ -1326,10 +1534,25 @@ watch(
 onMounted(() => {
   load()
 })
+watch([id, () => detail.value?.currentEpisode?.id, activeTab], () => {
+  ++hepListRequest
+  ++hepFeedbackRequest
+  hepFeedback.visible = false
+  hepFeedback.rows = []
+  hepCheckinList.value = []
+  hepCheckinTotal.value = 0
+  hepCheckinPage.value = 1
+  if (activeTab.value === 'checkin' && Number(detail.value?.patient?.id) === id.value) {
+    loadHepCheckins()
+  }
+})
 </script>
 
 <style scoped>
 .preview-wrap {
+  background: #fff;
+  color: #1f2937;
+  color-scheme: light;
   max-height: 70vh;
   overflow: auto;
   border: 1px solid #ebeef5;

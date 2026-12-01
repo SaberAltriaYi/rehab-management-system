@@ -57,6 +57,13 @@ export interface SfmaBookWorkflowResult {
   trigger_classifications: Array<{ test_code: string; classification: string }>
   steps: SfmaBookStepResult[]
   note: string
+  review_required?: boolean
+  review_history?: Array<{
+    reason: string
+    trigger_classifications: Array<{ test_code: string; classification: string }>
+    steps: SfmaBookStepResult[]
+    note: string
+  }>
 }
 
 export interface SfmaBookProtocolData {
@@ -84,3 +91,41 @@ export const buildDefaultSfmaBookStepResult = (testCode: string): SfmaBookStepRe
   right_value: '',
   note: ''
 })
+
+export const workflowHasRecordedData = (workflow?: SfmaBookWorkflowResult) =>
+  !!workflow && (!!workflow.note || (workflow.steps || []).some(step =>
+    step.status === 'completed' || step.status === 'skipped' || step.status === 'not_applicable' ||
+    !!(step.classification || step.left_classification || step.right_classification ||
+       step.value || step.left_value || step.right_value || step.note)))
+
+const triggerKey = (triggers: SfmaBookWorkflowResult['trigger_classifications']) =>
+  JSON.stringify(triggers.map(t => [t.test_code, t.classification]).sort((a, b) => a[0].localeCompare(b[0])))
+
+/** Keep old context and observations until a therapist explicitly restarts. */
+export function reconcileWorkflowTriggers(workflow: SfmaBookWorkflowResult,
+  next: SfmaBookWorkflowResult['trigger_classifications']) {
+  if (workflow.review_required) return
+  if (triggerKey(workflow.trigger_classifications || []) !== triggerKey(next) && workflowHasRecordedData(workflow)) {
+    workflow.review_required = true
+    return
+  }
+  workflow.trigger_classifications = next
+}
+
+export function archiveWorkflowForReview(workflow: SfmaBookWorkflowResult, reason: string,
+  steps: SfmaBookStepResult[] = workflow.steps) {
+  workflow.review_history = [...(workflow.review_history || []), JSON.parse(JSON.stringify({
+    reason, trigger_classifications: workflow.trigger_classifications || [], steps, note: workflow.note
+  }))]
+}
+
+export function restartReviewedWorkflow(workflow: SfmaBookWorkflowResult,
+  next: SfmaBookWorkflowResult['trigger_classifications']) {
+  if (!workflow.review_required) return
+  archiveWorkflowForReview(workflow, 'upstream_changed')
+  workflow.steps = workflow.steps.map(step => buildDefaultSfmaBookStepResult(step.test_code))
+  workflow.trigger_classifications = next
+  workflow.note = ''
+  workflow.status = 'not_started'
+  workflow.review_required = false
+}

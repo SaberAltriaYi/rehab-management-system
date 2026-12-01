@@ -18,6 +18,7 @@ import cn.iocoder.yudao.module.rehab.dal.mysql.motion.RehabMotionScoreMapper;
 import cn.iocoder.yudao.module.rehab.dal.mysql.motion.RehabMotionTrialMapper;
 import cn.iocoder.yudao.module.rehab.dal.mysql.patient.RehabPatientMapper;
 import cn.iocoder.yudao.module.rehab.service.motion.engine.MotionEngineClient;
+import cn.iocoder.yudao.module.rehab.service.RehabClinicalSources;
 import cn.iocoder.yudao.module.rehab.service.motion.engine.MotionEngineException;
 import cn.iocoder.yudao.module.rehab.service.motion.task.MotionTaskStates;
 import cn.iocoder.yudao.module.rehab.service.motion.task.RehabMotionPipelineSteps;
@@ -62,6 +63,8 @@ public class RehabMotionAssessmentService {
     private RehabMotionScoreMapper scoreMapper;
     @Resource
     private RehabPatientMapper patientMapper;
+    @Resource
+    private RehabClinicalSources clinicalSources;
     @Resource
     private RehabMotionAccess access;
     @Resource
@@ -164,6 +167,25 @@ public class RehabMotionAssessmentService {
     }
 
     private void validateSave(RehabMotionSaveReqVO req, Long selfId) {
+        if (req.getEpisodeId() != null || req.getAssessmentRecordId() != null) {
+            // Patient authorization already happened in create()/editable().
+            clinicalSources.patient(req.getPatientId());
+            if (req.getAssessmentRecordId() != null && req.getEpisodeId() == null) {
+                throw exception(MOTION_STATE_INVALID, "关联原评估必须指定其疗程");
+            }
+            if (req.getEpisodeId() != null &&
+                    !Objects.equals(clinicalSources.episode(req.getEpisodeId()).getPatientId(), req.getPatientId())) {
+                throw exception(MOTION_STATE_INVALID, "关联疗程不属于当前患者");
+            }
+            if (req.getAssessmentRecordId() != null) {
+                cn.iocoder.yudao.module.rehab.dal.dataobject.assessment.RehabAssessmentRecordDO source =
+                        clinicalSources.assessment(req.getAssessmentRecordId());
+                if (!Objects.equals(source.getPatientId(), req.getPatientId()) ||
+                        !Objects.equals(source.getEpisodeId(), req.getEpisodeId())) {
+                    throw exception(MOTION_STATE_INVALID, "关联原评估的患者或疗程不一致");
+                }
+            }
+        }
         if ("opencap".equals(req.getDataSource()) && StrUtil.isBlank(req.getOpencapSessionId())) {
             throw exception(MOTION_OPENCAP_SESSION_REQUIRED);
         }

@@ -83,6 +83,7 @@
         <el-tabs v-model="activeTab">
           <el-tab-pane label="任务列表" name="task">
             <div class="mb-12px flex items-center gap-8px">
+              <el-button v-if="canRecordClinic" type="success" v-hasPermi="['rehab:checkin:create-manual']" @click="openCheckinDialog(true)">记录本次训练</el-button>
               <el-button type="primary" v-hasPermi="['rehab:task:create']" @click="openTaskDialog('create')">新增任务</el-button>
               <el-button v-hasPermi="['rehab:task:sort']" @click="saveTaskSort">保存排序</el-button>
             </div>
@@ -136,11 +137,13 @@
 
           <el-tab-pane label="打卡记录" name="checkin">
             <div class="mb-12px flex items-center gap-8px">
-              <el-button type="primary" v-hasPermi="['rehab:checkin:create-manual']" @click="openCheckinDialog">新增代录打卡</el-button>
+              <el-button type="primary" v-hasPermi="['rehab:checkin:create-manual']" @click="openCheckinDialog(false)">新增代录打卡</el-button>
               <el-button @click="goCheckinCenter">前往打卡中心</el-button>
             </div>
             <el-table :data="checkinList" stripe>
               <el-table-column label="日期" prop="checkinDate" min-width="110" />
+              <el-table-column label="来源" min-width="130"><template #default="{row}">{{row.clinicSession?'院内训练':row.courseAttendance?'课程签到':'既有打卡'}}</template></el-table-column>
+              <el-table-column label="患者反馈" prop="patientFeedback" min-width="150" show-overflow-tooltip />
               <el-table-column label="角色" prop="submitRoleType" min-width="100" />
               <el-table-column label="提交人" prop="submitterName" min-width="120" />
               <el-table-column label="完成率" prop="overallCompletionRate" min-width="90">
@@ -298,7 +301,7 @@
     </template>
   </Dialog>
 
-  <Dialog v-model="checkinDialog.visible" title="新增代录打卡" width="960px">
+  <Dialog v-model="checkinDialog.visible" :title="clinicMode?'记录本次训练':'新增代录打卡'" width="960px">
     <el-form ref="checkinFormRef" :model="checkinForm" :rules="checkinRules" label-width="130px">
       <el-row :gutter="12">
         <el-col :span="8">
@@ -308,7 +311,7 @@
         </el-col>
         <el-col :span="8">
           <el-form-item label="提交角色" prop="submitRoleType">
-            <el-select v-model="checkinForm.submitRoleType" class="!w-full">
+            <el-select v-model="checkinForm.submitRoleType" :disabled="clinicMode" class="!w-full">
               <el-option label="therapist" value="therapist" />
               <el-option label="patient" value="patient" />
               <el-option label="clerk" value="clerk" />
@@ -341,6 +344,7 @@
       <el-form-item label="备注" prop="overallComment">
         <el-input v-model="checkinForm.overallComment" type="textarea" :rows="2" />
       </el-form-item>
+      <el-form-item v-if="clinicMode" label="患者当次反馈"><el-input v-model="checkinForm.patientFeedback" type="textarea" :rows="3" maxlength="4000" /></el-form-item>
 
       <el-divider content-position="left">任务执行</el-divider>
       <el-table :data="checkinForm.taskExecutions" stripe>
@@ -350,10 +354,10 @@
         <el-table-column label="完成状态" min-width="160">
           <template #default="scope">
             <el-select v-model="scope.row.completionStatus" class="!w-full">
-              <el-option label="completed" value="completed" />
-              <el-option label="partial" value="partial" />
-              <el-option label="skipped" value="skipped" />
-              <el-option label="pain_stop" value="pain_stop" />
+              <el-option label="完成" value="completed" />
+              <el-option label="部分完成" value="partial" />
+              <el-option label="未执行" value="skipped" />
+              <el-option label="疼痛停止" value="pain_stop" />
             </el-select>
           </template>
         </el-table-column>
@@ -445,6 +449,8 @@
 
 <script lang="ts" setup>
 import dayjs from 'dayjs'
+import { generateUUID } from '@/utils'
+import { useUserStore } from '@/store/modules/user'
 import { generatePlanDraft, getRehabAiOutputPage, RehabAiGenerateRespVO } from '@/api/rehab/ai'
 import {
   activateRehabPlan,
@@ -696,6 +702,10 @@ const toggleTask = async (row: any, action: 'enable' | 'disable') => {
 }
 
 const checkinDialog = reactive({ visible: false, loading: false })
+const clinicMode = ref(false)
+const clinicSessionKey = ref('')
+const clinicUser = useUserStore()
+const canRecordClinic = computed(()=>clinicUser.getRoles.some(r=>['rehab_therapist','tenant_rehab_therapist'].includes(r)))
 const checkinFormRef = ref()
 const checkinForm = reactive<Record<string, any>>({
   checkinDate: dayjs().format('YYYY-MM-DD'),
@@ -713,13 +723,17 @@ const checkinRules = reactive({
   submitRoleType: [{ required: true, message: '提交角色不能为空', trigger: 'change' }]
 })
 
-const openCheckinDialog = () => {
+const openCheckinDialog = (clinic = false) => {
+  if (checkinDialog.loading) return
   const enabledTasks = taskList.value.filter((item) => item.status !== 'disabled')
   if (!enabledTasks.length) {
     message.warning('当前计划无可执行任务')
     return
   }
   checkinForm.checkinDate = dayjs().format('YYYY-MM-DD')
+  clinicMode.value = clinic
+  clinicSessionKey.value = clinic ? generateUUID() : ''
+  checkinForm.patientFeedback = ''
   checkinForm.submitRoleType = 'therapist'
   checkinForm.overallCompletionRate = undefined
   checkinForm.painScoreBefore = undefined
@@ -730,9 +744,9 @@ const openCheckinDialog = () => {
   checkinForm.taskExecutions = enabledTasks.map((item) => ({
     taskId: item.id,
     taskName: item.taskName,
-    completionStatus: 'completed',
-    completedSets: item.sets || 0,
-    completedReps: item.repetitions || 0,
+    completionStatus: clinic ? undefined : 'completed',
+    completedSets: clinic ? undefined : item.sets || 0,
+    completedReps: clinic ? undefined : item.repetitions || 0,
     perceivedExertion: undefined,
     painScore: undefined,
     difficultyLevel: undefined,
@@ -744,9 +758,14 @@ const openCheckinDialog = () => {
 }
 
 const submitCheckin = async () => {
-  await checkinFormRef.value.validate()
+  if (checkinDialog.loading) return
   checkinDialog.loading = true
   try {
+    await checkinFormRef.value.validate()
+    if (clinicMode.value && checkinForm.taskExecutions.some((t:any)=>!t.completionStatus)) {
+      message.warning('请逐项确认实际完成状态，未执行的任务选择未执行。')
+      return
+    }
     await createRehabCheckinManual({
       patientId: detail.value.patientId,
       episodeId: detail.value.episodeId,
@@ -759,6 +778,7 @@ const submitCheckin = async () => {
       fatigueLevel: checkinForm.fatigueLevel,
       confidenceLevel: checkinForm.confidenceLevel,
       overallComment: checkinForm.overallComment,
+      ...(clinicMode.value?{clinicSessionKey:clinicSessionKey.value,patientFeedback:checkinForm.patientFeedback}:{}),
       taskExecutions: checkinForm.taskExecutions.map((item: any) => ({
         taskId: item.taskId,
         completionStatus: item.completionStatus,
@@ -772,7 +792,7 @@ const submitCheckin = async () => {
         taskComment: item.taskComment
       }))
     })
-    message.success('代录打卡成功')
+    message.success(clinicMode.value?'本次训练已记录':'代录打卡成功')
     checkinDialog.visible = false
     await Promise.all([refreshExecutionChain(), loadOperationLogs()])
   } finally {

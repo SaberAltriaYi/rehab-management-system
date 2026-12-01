@@ -321,8 +321,13 @@ try {
   containerStarted = true
   waitForMySql()
   for (const relativePath of initializationScripts) applySql(relativePath)
-  for (const row of selectedMigrations) applyIncrementalMigration(row)
+  // Fresh snapshots must remove upstream demonstration tenants and roles before
+  // the checked additive migrations. In particular, immutable 040 validates
+  // the sanitized baseline's exact legacy CRM and tenant-1 HEP grant counts.
+  // This is the same baseline order exercised by the isolated upgrade suite.
   applySql(sanitizeScript)
+  for (const row of selectedMigrations) applyIncrementalMigration(row)
+  if (selectedMigrations.length > 0) applySql(sanitizeScript)
 
   const dump = run([
     'exec',

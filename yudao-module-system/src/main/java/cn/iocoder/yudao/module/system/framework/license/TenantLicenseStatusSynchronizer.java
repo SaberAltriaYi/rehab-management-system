@@ -2,6 +2,8 @@ package cn.iocoder.yudao.module.system.framework.license;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import cn.iocoder.yudao.module.system.framework.maintenance.V6MaintenanceJobGate;
+import org.springframework.beans.factory.annotation.Autowired;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -35,6 +37,8 @@ public class TenantLicenseStatusSynchronizer {
     private final TenantLicenseImportService importer;
     private final ObjectMapper mapper = new ObjectMapper();
     private int nextTenantIndex;
+    @Autowired(required=false)
+    private V6MaintenanceJobGate v6MaintenanceJobGate;
 
     public TenantLicenseStatusSynchronizer(JdbcTemplate jdbc, TenantLicenseImportService importer) {
         this.jdbc = jdbc;
@@ -59,6 +63,8 @@ public class TenantLicenseStatusSynchronizer {
     @Scheduled(initialDelayString = "${yudao.license.status-poll-initial-delay-ms:60000}",
             fixedDelayString = "${yudao.license.status-poll-delay-ms:300000}")
     public synchronized void syncAll() {
+        if(v6MaintenanceJobGate!=null&&!v6MaintenanceJobGate.beginNormal())return;
+        try {
         if (ownerUrl == null || ownerUrl.isEmpty()) return;
         final List<Map<String, Object>> bindings;
         try {
@@ -90,6 +96,9 @@ public class TenantLicenseStatusSynchronizer {
             }
         }
         nextTenantIndex = (nextTenantIndex + batchSize) % bindings.size();
+        } finally {
+            if(v6MaintenanceJobGate!=null)v6MaintenanceJobGate.end();
+        }
     }
 
     protected String fetchSignedStatus(String tenantUuid, String installationUuid) throws Exception {

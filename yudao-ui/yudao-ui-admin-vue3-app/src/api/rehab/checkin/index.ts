@@ -8,6 +8,20 @@ export interface RehabCheckinPageReqVO {
   planId?: number
   submitRoleType?: string
   checkinDate?: string[]
+  /** Query the immutable Core and HEP ledgers together, without merging by date. */
+  source?: 'ALL' | 'CORE' | 'HEP'
+}
+
+export const getRehabUnifiedCheckinPage = async (params: RehabCheckinPageReqVO) => {
+  return await request.get({ url: '/rehab/checkin/unified-page', params })
+}
+
+export const getRehabHepEventDetail = async (eventId: string) => {
+  return await request.get({ url: '/rehab/checkin/hep-event-detail', params: { eventId } })
+}
+
+export const getRehabHepSessionFeedback = async (eventId: string) => {
+  return await request.get({ url: '/rehab/hep-workspace/therapist/session-feedback', params: { eventId } })
 }
 
 export const getRehabCheckinPage = async (params: RehabCheckinPageReqVO) => {

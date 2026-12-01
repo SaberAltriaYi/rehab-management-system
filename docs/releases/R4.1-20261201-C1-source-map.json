@@ -1,0 +1,63 @@
+{
+  "schema": "rehab.r41.candidate-source-map/1",
+  "candidateId": "R4.1-20261201-C1",
+  "status": "CANDIDATE_NOT_INSTALL_READY",
+  "releaseReady": false,
+  "components": {
+    "core": {
+      "repository": "SaberAltriaYi/rehab-management-system",
+      "branch": "release/r4.1-20261201-c1",
+      "originalBuildSourceRevision": "ce3ff5e3145d5425d75b035fe776e9dc2637adbc",
+      "imageId": "sha256:f010b269fd8c63af167dc5a888ccc6a5e847b32af290371e5e6d9f5e5e18c0d1",
+      "jarSha256": "75c8e5ca11577b65f922411131ee23cad060ee82a0b6dc5d7d99eec76215ae62"
+    },
+    "staff": {
+      "repository": "SaberAltriaYi/rehab-management-system",
+      "branch": "release/r4.1-20261201-c1",
+      "originalBuildSourceRevision": "ce3ff5e3145d5425d75b035fe776e9dc2637adbc",
+      "imageId": "sha256:462a908ea2f671d649da6d9d6eb1e41886895f1a931ff7cdfe9162ca64fd08d6",
+      "frontendTreeReceiptSha256": "475a2b41393baeced96ff3e6cea5e9dbd2a4648e35605d661af99d9f31f9ab35",
+      "patientH5SourceRevision": "2167f7b277fb88f6b05e30ce465ddd69f4e8d990"
+    },
+    "owner": {
+      "repository": "SaberAltriaYi/rehab-management-system",
+      "branch": "release/r4.1-20261201-c1",
+      "originalBuildSourceRevision": "746cc8f29b0152eda336e23584dbd3bc7b54ac29",
+      "runtimeTreeSha256": "a3a98af1f73bed4f8759917af6d536cb9c3a5ff81dd22a28e93961503c9bed50"
+    },
+    "hep": {
+      "repository": "SaberAltriaYi/hep-home-training-platform",
+      "branch": "release/r4.1-20261201-c1",
+      "originalBuildSourceRevision": "2167f7b277fb88f6b05e30ce465ddd69f4e8d990",
+      "imageId": "sha256:029481caf504ed5f0db544a56f648e4ecbb51cacc5cc9d90db09e78b6ac85f4f",
+      "jarSha256": "bd80277708cfc44be5635ca881239f50f7977645639b5dca22048cb0a170be87"
+    },
+    "motion": {
+      "repository": "SaberAltriaYi/rehab-reporter",
+      "branch": "release/r4.1-20261201-c1",
+      "originalBuildSourceRevision": "88edaa354df2970b8457e7fb071603f1382169a3",
+      "imageId": "sha256:10366b810125439b7515aa3b0f9291e4ef38b1aadf013597f8431098be7a3a55",
+      "runtimeTreeSha256": "60ec8db57faf877714fb95a3c1b1b71a79c4dc588ef24884aa7d81ff8af68d25"
+    }
+  },
+  "sourceDeliveryNote": "Core and Staff runtime inputs correspond to local build revision; public delivery commit contains source and test-only follow-ups, with private operational history excluded. No binary was rebuilt from or relabeled as the delivery commit. Owner runtime source belongs in desktop/license-control. No public release. The optional HEP cross-repository test now takes REHAB_TEST_HEP_BACKEND_DIR instead of a machine-specific path and has been verified with the matching HEP source. The local operator CLI and operational harnesses are not distributed.",
+  "databaseRequirements": "001–049 Core ledger; HEP V001–V003; installation and preservation upgrade not yet accepted",
+  "knownPending": [
+    "supported installation and maintenance configuration",
+    "same-version real business/browser and engine interop",
+    "actual data backup and app recovery",
+    "internal installation readiness"
+  ],
+  "runtimeInputMap": {
+    "path": "R4.1-20261201-C1-runtime-inputs.json",
+    "files": 6160,
+    "sha256": "560d4ddd76922a722e3829f4973c0965c8b9be2a0807696c2ae0f865f2dd7f2f"
+  },
+  "validation": {
+    "coreRehab": "361 passed, 2 opt-in HTTP tests not supplied; original full regression at test-only revision",
+    "staff": "140 unit tests; 1033 built files",
+    "hepSourceContract": "C1 Core/HEP isolated synthetic HTTP adapter plus service/ORM and actual HEP contract test, one completion and one reviewed feedback after lost acknowledgment, no live deployed business identity",
+    "motion": "123 tests passed, 15 skipped; actual engine interoperability and full replay pending",
+    "internalReadiness": "not ready; nine gates pending"
+  }
+}

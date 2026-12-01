@@ -28,6 +28,36 @@ public class SaasAccessFilter extends OncePerRequestFilter {
                 && ("/admin-api/system/captcha/get".equals(path)
                 || "/admin-api/system/captcha/check".equals(path));
         boolean publicRoute=captchaRoute || "OPTIONS".equals(req.getMethod())
+                || ("GET".equals(req.getMethod()) && "/admin-api/rehab/hep-auth/jwks".equals(path))
+                // Exact machine-to-machine routes are authenticated by the
+                // independent >=24-character provisioning token in controller.
+                // They have no tenant login session and may not traverse the
+                // normal subscription context gate.
+                || ("POST".equals(req.getMethod()) && (
+                    "/admin-api/system/saas/internal/rule-a/prepare".equals(path)
+                    || "/admin-api/system/saas/internal/rule-a/credential-hash".equals(path)
+                    || "/admin-api/system/saas/internal/rule-a/readback".equals(path)
+                    || "/admin-api/system/saas/internal/rule-a/activate".equals(path)
+                    || "/admin-api/system/saas/internal/provisioning".equals(path)
+                    || "/admin-api/system/saas/internal/provisioning/readback".equals(path)
+                    || "/admin-api/system/saas/internal/entitlements/sync".equals(path)))
+                // Only these five exact POST routes have a separate, mandatory
+                // machine identity and immutable tenant ID/UUID validation in
+                // OwnerPermissionManagementController. Ordinary browser calls
+                // and all other paths keep the subscription gate. The signed
+                // maintenance gate still controls permission writes.
+                || ("POST".equals(req.getMethod()) && (
+                    "/admin-api/system/saas/internal/permissions/snapshot".equals(path)
+                    || "/admin-api/system/saas/internal/permissions/history".equals(path)
+                    || "/admin-api/system/saas/internal/permissions/preview".equals(path)
+                    || "/admin-api/system/saas/internal/permissions/commit".equals(path)
+                    || "/admin-api/system/saas/internal/permissions/restore-preview".equals(path)))
+                || ("POST".equals(req.getMethod()) && (
+                    "/admin-api/rehab/hep-bridge/internal/invitation-preview".equals(path)
+                    || "/admin-api/rehab/hep-bridge/internal/verify-binding".equals(path)
+                    || "/admin-api/rehab/hep-bridge/internal/events".equals(path)
+                    || "/admin-api/rehab/hep-bridge/internal/prescriptions/export".equals(path)
+                    || "/admin-api/rehab/hep-bridge/internal/patient-context".equals(path)))
                 || ("POST".equals(req.getMethod()) && "/admin-api/system/saas/register".equals(path))
                 || ("POST".equals(req.getMethod()) && "/admin-api/system/auth/logout".equals(path))
                 || ("GET".equals(req.getMethod()) && ("/admin-api/system/tenant/get-id-by-name".equals(path)

@@ -291,7 +291,17 @@
       @change="handleTopTierChange"
     />
 
+    <el-card shadow="never" class="mb-12px">
+      <div class="flex items-center justify-between">
+        <div>初筛已记录 {{ recordedTopTierCount }}/15 项；需要时展开分解评估。</div>
+        <el-button type="primary" plain @click="bookProtocolOpen = !bookProtocolOpen">
+          {{ bookProtocolOpen ? '收起分解评估' : '展开／续做分解评估' }}
+        </el-button>
+      </div>
+      <el-alert v-if="hasPendingBranchReview" type="warning" :closable="false" title="上游初筛发生变化，已有分解记录待复核；保留原数据，暂不能标记完成。" />
+    </el-card>
     <SfmaBookProtocolForm
+      v-show="bookProtocolOpen"
       ref="bookProtocolCardRef"
       v-model="localData.book_protocol"
       :top-tier="localData.top_tier"
@@ -443,6 +453,7 @@ const emit = defineEmits<{
 
 const legacyBreakoutsEnabled = false
 const bookProtocolCardRef = ref<any>()
+const bookProtocolOpen = ref(false)
 const cervicalFlexionBreakoutCardRef = ref<any>()
 const cervicalExtensionBreakoutCardRef = ref<any>()
 const cervicalRotationBreakoutCardRef = ref<any>()
@@ -477,9 +488,10 @@ const BREAKOUT_COMPONENT_MAP: Record<string, any> = {
 
 const deepClone = (value: any) => JSON.parse(JSON.stringify(value || {}))
 
-const scrollToBreakoutCard = async (cardRef: any) => {
+const scrollToBreakoutCard = async () => {
+  bookProtocolOpen.value = true
   await nextTick()
-  const el = (cardRef?.value?.$el || cardRef?.value) as HTMLElement | undefined
+  const el = (bookProtocolCardRef.value?.$el || bookProtocolCardRef.value) as HTMLElement | undefined
   if (!el || typeof el.scrollIntoView !== 'function') {
     return
   }
@@ -1730,6 +1742,7 @@ const resetLocalData = (value?: Record<string, any>) => {
   const next = mergeDefault(value)
   Object.keys(localData).forEach((key) => delete (localData as any)[key])
   Object.assign(localData, next)
+  bookProtocolOpen.value = Object.values(next.book_protocol?.workflows || {}).some(w => w.status === 'in_progress' || w.review_required)
   syncCervicalToLegacy()
   injectAssessmentBaseInfo()
 }
@@ -1784,6 +1797,10 @@ const isTopTierComplete = computed(() => {
     return !!row?.classification
   })
 })
+
+const recordedTopTierCount = computed(() => SFMA_TOP_TIER_DEFINITIONS.filter(item =>
+  !!localData.top_tier[item.test_code]?.classification).length)
+const hasPendingBranchReview = computed(() => Object.values(localData.book_protocol?.workflows || {}).some(w => w.review_required))
 
 const acceptedGeneralRecommendations = computed(() => {
   return (localData.breakout_recommendations || []).filter(
@@ -2212,7 +2229,7 @@ const handleCervicalBreakoutAction = (action: 'enter' | 'skip') => {
     if (localData.cervical_flexion_breakout.breakout_status !== 'completed') {
       localData.cervical_flexion_breakout.breakout_status = 'in_progress'
     }
-    void scrollToBreakoutCard(bookProtocolCardRef)
+    void scrollToBreakoutCard()
   } else {
     localData.cervical_flexion_breakout.breakout_status = 'skipped'
   }
@@ -2242,7 +2259,7 @@ const handleCervicalExtensionBreakoutAction = (action: 'enter' | 'skip') => {
     if (localData.cervical_extension_breakout.breakout_status !== 'completed') {
       localData.cervical_extension_breakout.breakout_status = 'in_progress'
     }
-    void scrollToBreakoutCard(bookProtocolCardRef)
+    void scrollToBreakoutCard()
   } else {
     localData.cervical_extension_breakout.breakout_status = 'skipped'
   }
@@ -2280,7 +2297,7 @@ const handleCervicalRotationBreakoutAction = ({
     if (localData.cervical_rotation_breakout[side].breakout_status !== 'completed') {
       localData.cervical_rotation_breakout[side].breakout_status = 'in_progress'
     }
-    void scrollToBreakoutCard(bookProtocolCardRef)
+    void scrollToBreakoutCard()
   } else {
     localData.cervical_rotation_breakout[side].breakout_status = 'skipped'
   }
@@ -2318,7 +2335,7 @@ const handleUpperExtremityPattern1BreakoutAction = ({
     if (localData.upper_extremity_pattern1_breakout[side].breakout_status !== 'completed') {
       localData.upper_extremity_pattern1_breakout[side].breakout_status = 'in_progress'
     }
-    void scrollToBreakoutCard(bookProtocolCardRef)
+    void scrollToBreakoutCard()
   } else {
     localData.upper_extremity_pattern1_breakout[side].breakout_status = 'skipped'
   }
@@ -2356,7 +2373,7 @@ const handleUpperExtremityPattern2BreakoutAction = ({
     if (localData.upper_extremity_pattern2_breakout[side].breakout_status !== 'completed') {
       localData.upper_extremity_pattern2_breakout[side].breakout_status = 'in_progress'
     }
-    void scrollToBreakoutCard(bookProtocolCardRef)
+    void scrollToBreakoutCard()
   } else {
     localData.upper_extremity_pattern2_breakout[side].breakout_status = 'skipped'
   }
@@ -2402,7 +2419,7 @@ const handleMsfBreakoutAction = (action: 'enter' | 'skip') => {
     if (localData.msf_breakout.breakout_status !== 'completed') {
       localData.msf_breakout.breakout_status = 'in_progress'
     }
-    void scrollToBreakoutCard(bookProtocolCardRef)
+    void scrollToBreakoutCard()
   }
   if (action === 'skip') {
     localData.msf_breakout.breakout_status = 'skipped'
@@ -2417,7 +2434,7 @@ const handleMseBreakoutAction = (action: 'enter' | 'skip') => {
     if (localData.mse_breakout.breakout_status !== 'completed') {
       localData.mse_breakout.breakout_status = 'in_progress'
     }
-    void scrollToBreakoutCard(bookProtocolCardRef)
+    void scrollToBreakoutCard()
   }
   if (action === 'skip') {
     localData.mse_breakout.breakout_status = 'skipped'
@@ -2433,7 +2450,7 @@ const handleMsrBreakoutAction = ({ side, action }: { side: 'left' | 'right'; act
     if (target.breakout_status !== 'completed') {
       target.breakout_status = 'in_progress'
     }
-    void scrollToBreakoutCard(bookProtocolCardRef)
+    void scrollToBreakoutCard()
   }
   if (action === 'skip') {
     target.breakout_status = 'skipped'
@@ -2453,7 +2470,7 @@ const handleSlsBreakoutAction = ({ side, action }: { side: 'left' | 'right'; act
     if (target.status !== 'completed') {
       target.status = 'in_progress'
     }
-    void scrollToBreakoutCard(bookProtocolCardRef)
+    void scrollToBreakoutCard()
   }
   if (action === 'skip') {
     target.status = 'skipped'
@@ -2750,7 +2767,14 @@ const handleBreakoutChange = (itemOrBreakoutKey: SfmaBreakoutRecommendation | st
   }
 }
 
-const validate = async () => true
+const validate = async () => {
+  if (hasPendingBranchReview.value) {
+    bookProtocolOpen.value = true
+    await scrollToBreakoutCard()
+    return false
+  }
+  return true
+}
 const getFormData = () => {
   const sfmaPayload = deepClone(localData)
   return {

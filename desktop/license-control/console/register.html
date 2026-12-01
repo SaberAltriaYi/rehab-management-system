@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <title>申请开通康复工作室</title>
+  <link rel="stylesheet" href="/owner/console/styles.css" />
+  <script type="module" src="/owner/register.mjs"></script>
+</head>
+<body class="register-page">
+  <main class="register-shell">
+    <section class="register-hero">
+      <div class="eyebrow">REHAB PLATFORM · WORKSPACE APPLICATION</div>
+      <h1>申请开通康复工作室</h1>
+      <p>机构或个人工作室只需提交一份申请。平台所有者审批一次；已绑定的负责人账号在三个板块实际登记成功后启用。</p>
+      <div class="register-points">
+        <span>一次申请</span><span>人工审批</span><span>三板块登记</span><span>不上传患者资料</span>
+      </div>
+    </section>
+    <section class="panel register-card" aria-labelledby="register-title">
+      <div class="section-heading">
+        <div><h2 id="register-title">工作室申请</h2><p class="hint">仅收集审批所需的工作室与联系人信息。</p></div>
+        <span class="register-step">01 / 03</span>
+      </div>
+      <form id="register-form">
+        <fieldset class="register-kind">
+          <legend>申请类型</legend>
+          <label class="register-kind-option"><input type="radio" name="applicationKind" value="ORGANIZATION" checked /> 机构／工作室</label>
+          <label class="register-kind-option"><input type="radio" name="applicationKind" value="PERSONAL_STUDIO" /> 个人执业（个人工作室）</label>
+        </fieldset>
+        <label><span id="organization-label">机构名称</span>
+          <input name="organization" required minlength="2" maxlength="30" placeholder="例如：启航运动康复中心" />
+        </label>
+        <label>负责人姓名 <input name="contactName" required minlength="2" maxlength="30" placeholder="负责人姓名" /></label>
+        <fieldset class="register-kind">
+          <legend>负责人管理员账号</legend>
+          <label>管理员登录账号
+            <input name="adminUsername" required minlength="4" maxlength="30" pattern="[A-Za-z0-9]{4,30}" autocomplete="username" placeholder="4–30位字母或数字" />
+          </label>
+          <label>设置登录密码
+            <input name="adminPassword" type="password" required minlength="12" maxlength="16" autocomplete="new-password" />
+          </label>
+          <label>再次输入密码
+            <input name="confirmPassword" type="password" required minlength="12" maxlength="16" autocomplete="new-password" />
+          </label>
+          <p class="hint">账号在提交时与本次申请绑定。Owner 一次批准后，系统按康复主系统、运动评估和家庭训练三板块完成登记回读并启用账号。密码不会显示给 Owner，也不会写入申请查询记录。</p>
+        </fieldset>
+        <label>联系邮箱 <input name="contactEmail" type="email" required maxlength="160" placeholder="用于平台联系" /></label>
+        <label>联系电话（选填） <input name="contactPhone" type="tel" maxlength="40" placeholder="联系电话" /></label>
+        <label>所在地区（选填） <input name="region" maxlength="80" placeholder="省 / 市" /></label>
+        <p class="hint">不需要先注册为普通员工。个人工作室与机构沿用相同的套餐、租户隔离和岗位权限规则。请勿填写患者姓名、病历或其他健康资料。</p>
+        <button type="submit" id="submit">提交申请</button>
+      </form>
+      <div id="result" class="register-result" role="status" aria-live="polite" hidden></div>
+      <section id="continuation" class="register-next" aria-live="polite">
+        <h3>申请查询与继续办理</h3>
+        <p id="application-message">申请状态尚未查询。</p>
+        <label>申请编号 <input id="application-id" autocomplete="off" spellcheck="false" /></label>
+        <label>申请查询密钥 <input id="status-token" type="password" autocomplete="off" spellcheck="false" /></label>
+        <div class="toolbar">
+          <button type="button" id="copy-credentials" class="outline">复制申请编号与查询密钥</button>
+          <button type="button" id="refresh-status" class="outline">查询最新状态</button>
+        </div>
+        <p class="hint">查询密钥是继续办理的安全凭据，只在此浏览器会话保存。请自行复制保管，不要公开分享。它不是邮箱实名认证，也不是登录密码。</p>
+        <p id="rule-a-service-status" class="hint" hidden></p>
+        <section id="resubmission" hidden>
+          <h3>补充原申请</h3>
+          <p id="return-reason"></p>
+          <form id="resubmission-form">
+            <label>机构或工作空间名称 <input name="organization" required minlength="2" maxlength="30" /></label>
+            <label>负责人姓名 <input name="contactName" required minlength="2" maxlength="30" /></label>
+            <label>联系邮箱 <input name="contactEmail" required type="email" maxlength="160" /></label>
+            <label>联系电话（选填） <input name="contactPhone" type="tel" maxlength="40" /></label>
+            <label>所在地区（选填） <input name="region" maxlength="80" /></label>
+            <button type="submit" id="resubmit">提交补充资料</button>
+          </form>
+        </section>
+        <section id="activation" hidden>
+          <h3>负责人激活管理员账号</h3>
+          <p>此处仅用于兼容历史未绑定申请。新申请已在提交时绑定负责人账号，Owner 批准后自动启用，无需人工交付激活秘密。</p>
+          <form id="activation-form">
+            <label id="activation-proof-label" hidden>独立一次激活秘密 <input name="activationSecret" type="password" minlength="43" maxlength="43" autocomplete="off" spellcheck="false" /></label>
+            <p>规则 A 需使用 Owner 经已核验可信渠道独立交付的秘密，15 分钟有效；过期或遗失请联系平台重发，保留原申请。</p>
+            <label>管理员登录账号 <input name="username" required minlength="4" maxlength="30" pattern="[A-Za-z0-9]{4,30}" autocomplete="username" /></label>
+            <label>设置登录密码 <input name="password" type="password" required minlength="12" maxlength="16" autocomplete="new-password" /></label>
+            <label>再次输入密码 <input name="confirmPassword" type="password" required minlength="12" maxlength="16" autocomplete="new-password" /></label>
+            <button type="submit" id="activate">激活管理员并开通工作室</button>
+          </form>
+        </section>
+        <p id="login-ready" hidden>管理员账号已开通，可以使用统一的机构员工登录入口。</p>
+        <a id="core-login" class="toolbar-link" href="#" hidden>进入机构员工登录</a>
+      </section>
+      <p class="hint register-footnote">申请提交后可在此查询“待审批、待补充、已批准、待激活、已开通”等状态。当前没有配置邮件身份验证码时，联系邮箱仅用于联系，不代表已完成邮箱验证。</p>
+    </section>
+  </main>
+</body>
+</html>

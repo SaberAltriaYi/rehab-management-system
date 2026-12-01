@@ -28,6 +28,9 @@ public class RehabDailyCheckinRespVO {
     private String overallComment;
     /** 没有任务执行明细的简化课程签到。 */
     private Boolean courseAttendance;
+    private Boolean clinicSession;
+    private String patientFeedback;
+    private Long sourceAssessmentId;
     private LocalDateTime createTime;
 
 }

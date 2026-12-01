@@ -102,6 +102,20 @@ public class RehabAssessmentController {
         return success(assessmentService.getSfmaBookProtocol());
     }
 
+    @GetMapping("/sfma/transfer-options")
+    @Operation(summary = "读取已保存SFMA发现，供治疗师选择")
+    @PreAuthorize("@ss.hasPermission('rehab:assessment:detail') and @ss.hasPermission('rehab:assessment:create')")
+    public CommonResult<Map<String, Object>> getSfmaTransferOptions(@RequestParam("id") Long id) {
+        return success(assessmentService.getSfmaTransferOptions(id, getLoginUserId()));
+    }
+
+    @PostMapping("/sfma/transfer-to-nasm")
+    @Operation(summary = "将选定SFMA原始发现带入独立NASM-CES草稿")
+    @PreAuthorize("@ss.hasPermission('rehab:assessment:detail') and @ss.hasPermission('rehab:assessment:create')")
+    public CommonResult<RehabAssessmentCreateRespVO> transferSfmaToNasm(@Valid @RequestBody RehabSfmaTransferReqVO reqVO) {
+        return success(assessmentService.transferSfmaToNasm(reqVO, getLoginUserId()));
+    }
+
     @GetMapping("/attachments")
     @Operation(summary = "获得评估附件列表")
     @Parameter(name = "assessmentId", description = "评估编号", required = true)

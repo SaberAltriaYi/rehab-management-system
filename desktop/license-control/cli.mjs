@@ -8,6 +8,7 @@ import { OwnerLicenseStore } from './store.mjs'
 import { SecretVault } from './security.mjs'
 import { OwnerLicensingService } from './service.mjs'
 import { createOwnerControlServer } from './http.mjs'
+import { localDockerReadbackFromEnvironment } from './maintenance-local-docker-readback.mjs'
 
 function requiredEnv(name) {
   const value = process.env[name]
@@ -75,8 +76,8 @@ async function main() {
   if (mode === 'bootstrap') {
     if (service.hasOwner) throw new Error('Owner already provisioned; refusing re-bootstrap')
     const username = requiredEnv('REHAB_OWNER_USERNAME')
-    const password = await readHidden('Choose owner password (min 16 characters, hidden): ')
-    const again = await readHidden('Confirm owner password (hidden): ')
+    const password = await readHidden('设置 Owner 登录密码（至少8字符，隐藏）：')
+    const again = await readHidden('再次输入 Owner 登录密码（隐藏）：')
     if (password !== again) throw new Error('Password confirmation did not match')
     const { mfaSecret } = await service.provisionOwner({
       username, password, nowMs: Date.now()
@@ -102,10 +103,18 @@ async function main() {
     throw new Error('Owner port must be in 1024..65535')
   }
   const server = createOwnerControlServer(service, {
+    ...localDockerReadbackFromEnvironment(),
     tlsOptions: { cert, key, minVersion: 'TLSv1.2' },
+    // Opt-in, even when a newer Owner service build is installed. Must be
+    // enabled only for a supervised on-device recovery maintenance window.
+    adminRecoveryEnabled: process.env.REHAB_CORE_ADMIN_RECOVERY_ENABLED === 'true',
+    adminRecoveryUntilMs: Number(process.env.REHAB_CORE_ADMIN_RECOVERY_UNTIL_MS ?? 0),
     // Explicit HTTPS loopback default for the isolated same-origin L4 owner
     // console. Reverse-proxy deployments must set their own exact HTTPS origin.
-    permittedBrowserOrigin: process.env.REHAB_OWNER_BROWSER_ORIGIN ?? `https://127.0.0.1:${port}`
+    permittedBrowserOrigin: process.env.REHAB_OWNER_BROWSER_ORIGIN
+      ?.split(',').map(origin => origin.trim()).filter(Boolean)
+      .filter((origin, index, origins) => origins.indexOf(origin) === index)
+      || `https://127.0.0.1:${port}`
   })
   server.requestTimeout = 10_000
   server.headersTimeout = 15_000

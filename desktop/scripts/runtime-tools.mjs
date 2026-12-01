@@ -195,8 +195,8 @@ export function validateRuntime(root) {
   }
   const serverDockerfile = readFileSync(join(root, 'server/Dockerfile'), 'utf8')
   const adminDockerfile = readFileSync(join(root, 'admin/Dockerfile'), 'utf8')
-  if (!serverDockerfile.includes('eclipse-temurin:8u492-b09-jre-jammy@sha256:2dd448')) {
-    throw new Error('后端运行镜像未固定到明确的 Temurin 8 更新版本')
+  if (!serverDockerfile.split(/\r?\n/).includes('FROM eclipse-temurin:17-jre-jammy@sha256:8993f1aed8b25fcea7a7047a7949c1866fa558fc6830d938c22c4f13b26be9d7')) {
+    throw new Error('后端运行镜像未固定到已审核的 Temurin 17 镜像摘要')
   }
   if (!adminDockerfile.includes('nginx:1.30.4-alpine3.24@sha256:97d490')) {
     throw new Error('管理端运行镜像未固定到明确的 Nginx/Alpine 版本')

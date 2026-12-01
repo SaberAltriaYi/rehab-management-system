@@ -125,7 +125,7 @@ test('新运行资源先在临时目录完整校验，再原子替换旧版本',
     'redis:7.4.10-alpine3.21@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2',
     'rehab-desktop-server:1.0.0', 'rehab-desktop-admin:1.0.0', '${BIND_ADDRESS:-127.0.0.1}'
   ].join('\n'))
-  file('desktop/runtime-template/server/Dockerfile', 'FROM eclipse-temurin:8u492-b09-jre-jammy@sha256:2dd448')
+  file('desktop/runtime-template/server/Dockerfile', 'FROM eclipse-temurin:17-jre-jammy@sha256:8993f1aed8b25fcea7a7047a7949c1866fa558fc6830d938c22c4f13b26be9d7')
   file('desktop/runtime-template/admin/Dockerfile', 'FROM nginx:1.30.4-alpine3.24@sha256:97d490')
   file('desktop/runtime-template/admin/nginx.conf.template', 'server { listen 443; }')
   file('desktop/runtime-template/RUNTIME-README.txt', 'desktop runtime')

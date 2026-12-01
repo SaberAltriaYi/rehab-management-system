@@ -18,9 +18,15 @@
         <el-button type="primary" v-hasPermi="['rehab:plan:create']" @click="handleCreatePlan">
           创建计划
         </el-button>
-        <el-button type="primary" v-hasPermi="['rehab:assessment:generate-report']" @click="handleGenerateReport">
+        <el-button v-if="Number(detail?.assessment?.id) === id" v-hasPermi="['rehab:motion:create']" @click="openLinkedMotion">
+          关联动作评估／OpenCap
+        </el-button>
+        <el-button type="primary" v-hasPermi="['rehab:assessment:generate-report']" :loading="isGeneratingReport(id)" @click="handleGenerateReport">
           生成报告
         </el-button>
+        <el-button v-if="hasUncertainReport(id)" type="warning"
+          v-hasPermi="['rehab:assessment:generate-report']" :disabled="isGeneratingReport(id)"
+          @click="resetPendingReport(id)">核对后重置</el-button>
       </div>
     </div>
 
@@ -147,6 +153,42 @@
         <NasmCesSummaryCard v-if="hasNasmModule" :module-data-json="nasmModuleDataJson" />
         <SfmaSummaryCard v-if="hasSfmaModule" :module-data-json="sfmaModuleDataJson" />
 
+        <el-card v-if="detail?.assessment?.assessmentType === 'sfma'" shadow="never" class="mb-12px">
+          <template #header>SFMA → NASM-CES</template>
+          <p>从已保存的原始发现选择带入项。NASM-CES 另建草稿，保留原日期、侧别和来源版本，不自动推断肌肉失衡或生成处方。</p>
+          <el-button v-hasPermi="['rehab:assessment:create']" type="primary" :loading="transferLoading" @click="openTransfer">
+            带入纠正训练评估
+          </el-button>
+        </el-card>
+        <el-card v-if="nasmSourceTransfer" shadow="never" class="mb-12px">
+          <template #header>SFMA 原始发现（引用版本）</template>
+          <p>{{ nasmSourceTransfer.source_assessment_no || nasmSourceTransfer.source_assessment_id }} · {{ nasmSourceTransfer.source_date }}</p>
+          <el-table :data="nasmSourceTransfer.findings || []" size="small">
+            <el-table-column prop="movement" label="动作／检查" min-width="180" />
+            <el-table-column prop="side" label="侧别" width="95" />
+            <el-table-column prop="classification" label="分类" width="90" />
+            <el-table-column prop="observation" label="原始观察" min-width="220" />
+          </el-table>
+          <el-button link type="primary" @click="push('/rehab/assessment/detail/' + nasmSourceTransfer.source_assessment_id)">查看原评估（当前版本）</el-button>
+          <div class="text-12px">原始引用不会随原评估的后续修改而变化。</div>
+        </el-card>
+        <el-dialog v-model="transferVisible" destroy-on-close title="选择 SFMA 原始发现" width="760px" :close-on-click-modal="!transferLoading">
+          <el-alert type="info" :closable="false" title="仅带入勾选的观察；补充检查与训练重点由治疗师独立确认。" />
+          <p>原评估日期：{{ transferOptions?.sourceDate || '-' }}</p>
+          <el-table v-if="transferOptions" :data="transferOptions.findings" @selection-change="selectTransferFindings" row-key="id">
+            <el-table-column type="selection" width="48" />
+            <el-table-column prop="movement" label="动作／检查" min-width="190" />
+            <el-table-column prop="side" label="侧别" width="90" />
+            <el-table-column prop="classification" label="分类" width="85" />
+            <el-table-column prop="observation" label="原始观察" min-width="220" />
+          </el-table>
+          <template #footer>
+            <el-button :disabled="transferLoading" @click="transferVisible = false">取消</el-button>
+            <el-button type="primary" :loading="transferLoading" :disabled="!transferSelected.length" @click="submitTransfer">确认带入（{{ transferSelected.length }}）</el-button>
+          </template>
+        </el-dialog>
+
+        <MotionWizard ref="linkedMotionRef" @success="openMotionDetail" />
         <el-card shadow="never" class="mb-12px">
           <template #header>模块数据概览</template>
           <el-table :data="detail?.moduleDataList || []" stripe>
@@ -197,6 +239,11 @@
             </div>
           </template>
           <el-table :data="detail?.attachments || []" stripe>
+            <el-table-column label="报告附图" width="110">
+              <template #default="{ row }">
+                <el-checkbox v-if="/\\.(png|jpe?g)$/i.test(row.fileName || '')" :model-value="selectedFigures.includes(row.id)" :disabled="isGeneratingReport(id) || (!selectedFigures.includes(row.id) && selectedFigures.length >= 3)" @change="v => toggleFigure(row.id, Boolean(v))" />
+              </template>
+            </el-table-column>
             <el-table-column label="文件名" prop="fileName" min-width="220" />
             <el-table-column label="模块" prop="moduleType" min-width="120" />
             <el-table-column label="大小" min-width="100">
@@ -219,6 +266,7 @@
           </el-table>
         </el-card>
 
+        <el-alert type="info" :closable="false" class="mb-12px" title="仅勾选已确认可纳入报告的临床图片（不含 Logo、水印及未授权资料）。最多 3 张、合计 1 MB；未选择的原始附件不会被删除或自动公开。" />
         <el-card shadow="never">
           <template #header>操作日志</template>
           <el-table :data="detail?.operationLogs || []" stripe>
@@ -242,16 +290,22 @@ import {
 import {
   downloadRehabAssessmentAttachment,
   getRehabAssessment,
+  getSfmaTransferOptions,
+  transferSfmaToNasm,
+  type SfmaTransferOptions,
+  type SfmaTransferFinding,
   uploadRehabAssessmentAttachment
 } from '@/api/rehab/assessment'
-import { generateRehabReport } from '@/api/rehab/report'
+import { useReportGeneration } from '@/hooks/web/useReportGeneration'
 import NasmCesSummaryCard from '@/views/rehab/assessment/components/NasmCesSummaryCard.vue'
 import SfmaSummaryCard from '@/views/rehab/assessment/components/SfmaSummaryCard.vue'
+import MotionWizard from '@/views/rehab/motion/MotionWizard.vue'
 
 defineOptions({ name: 'RehabAssessmentDetail' })
 
 const AI_ENABLED = import.meta.env.VITE_REHAB_AI_ENABLED === 'true'
 const message = useMessage()
+const { generateReport: runGenerateReport, isGeneratingReport, hasUncertainReport, resetPendingReport } = useReportGeneration()
 const route = useRoute()
 const { push } = useRouter()
 
@@ -260,7 +314,70 @@ const detail = ref<any>()
 const aiInterpretation = ref<any>()
 const attachmentModuleType = ref('')
 const uploadingAttachment = ref(false)
+const selectedFigures = ref<number[]>([])
+const transferVisible = ref(false)
+const transferLoading = ref(false)
+const transferOptions = ref<SfmaTransferOptions>()
+const transferSelected = ref<string[]>([])
+const linkedMotionRef = ref<InstanceType<typeof MotionWizard>>()
 const id = computed(() => Number(route.params.id))
+watch(id, () => {
+  selectedFigures.value = []
+  transferVisible.value = false
+  transferOptions.value = undefined
+  transferSelected.value = []
+})
+const selectTransferFindings = (rows: SfmaTransferFinding[]) => {
+  transferSelected.value = rows.map(row => row.id)
+}
+const openLinkedMotion = () => {
+  const a = detail.value?.assessment
+  if (!a || Number(a.id) !== id.value || !a.patientId || !a.episodeId) return
+  // SFMA is not an engine protocol family; require an explicit supported test.
+  const families = a.assessmentType === 'nasm_ces' ? ['NASM_CES'] : a.assessmentType === 'fms' ? ['FMS'] : []
+  linkedMotionRef.value?.open({ patientId: a.patientId, episodeId: a.episodeId,
+    assessmentRecordId: a.id, protocolFamilies: families })
+}
+const openMotionDetail = (motionId: number) => push('/rehab/motion/detail/' + motionId)
+const openTransfer = async () => {
+  if (transferLoading.value) return
+  const sourceId = id.value
+  transferLoading.value = true
+  transferSelected.value = []
+  transferOptions.value = undefined
+  try {
+    const options = await getSfmaTransferOptions(sourceId)
+    if (id.value !== sourceId) return
+    if (options.sourceAssessmentId !== sourceId) throw new Error('来源评估不一致')
+    transferOptions.value = options
+    transferVisible.value = true
+  } finally {
+    transferLoading.value = false
+  }
+}
+const submitTransfer = async () => {
+  if (transferLoading.value || !transferSelected.value.length || !transferOptions.value) return
+  const options = transferOptions.value
+  if (id.value !== options.sourceAssessmentId) return
+  transferLoading.value = true
+  try {
+    const target = await transferSfmaToNasm({
+      sourceAssessmentId: options.sourceAssessmentId,
+      sourceVersion: options.sourceVersion,
+      findingIds: [...transferSelected.value]
+    })
+    if (id.value !== options.sourceAssessmentId) return
+    transferVisible.value = false
+    message.success('已打开独立 NASM-CES 引用记录，请继续复核')
+    push('/rehab/assessment/detail/' + target.id)
+  } finally {
+    transferLoading.value = false
+  }
+}
+const toggleFigure = (value: number, selected: boolean) => {
+  if (!selected) selectedFigures.value = selectedFigures.value.filter(id => id !== value)
+  else if (selectedFigures.value.length < 3 && !selectedFigures.value.includes(value)) selectedFigures.value.push(value)
+}
 const attachmentModuleOptions = computed(() => {
   const moduleTypes = (detail.value?.moduleDataList || [])
     .map((item: any) => item.moduleType)
@@ -286,6 +403,7 @@ const sfmaModuleDataJson = computed(() => {
   const sfmaModule = moduleList.find((item: any) => item.moduleType === 'sfma')
   return sfmaModule?.dataJson || null
 })
+const nasmSourceTransfer = computed(() => parseJsonObject(nasmModuleDataJson.value)?.source_transfer || null)
 
 type SummaryAbnormalItem = {
   fieldPath: string
@@ -369,9 +487,12 @@ const normalizeOverallSummary = (raw: any) => {
 }
 
 const load = async () => {
+  const requestedId = id.value
   loading.value = true
   try {
-    detail.value = await getRehabAssessment(id.value)
+    const response = await getRehabAssessment(requestedId)
+    if (id.value !== requestedId) return
+    detail.value = response
     if (!attachmentModuleOptions.value.includes(attachmentModuleType.value)) {
       attachmentModuleType.value = attachmentModuleOptions.value[0] || ''
     }
@@ -379,7 +500,7 @@ const load = async () => {
       await loadAiInterpretation()
     }
   } finally {
-    loading.value = false
+    if (id.value === requestedId) loading.value = false
   }
 }
 
@@ -408,9 +529,7 @@ const goBack = () => {
 }
 
 const handleGenerateReport = async () => {
-  await message.confirm('确认基于当前评估生成报告吗？')
-  await generateRehabReport({ assessmentId: id.value })
-  message.success('报告生成成功')
+  await runGenerateReport(id.value, [...selectedFigures.value])
 }
 
 const handleEdit = () => {
@@ -481,9 +600,7 @@ const handleGenerateAiInterpretation = async () => {
   await loadAiInterpretation()
 }
 
-onMounted(() => {
-  load()
-})
+watch(id, () => { detail.value = undefined; load() }, { immediate: true })
 </script>
 
 <style scoped>

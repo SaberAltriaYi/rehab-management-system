@@ -24,4 +24,10 @@ public class RehabPatientCreateReqVO extends RehabPatientBaseVO {
     @Schema(description = "初始 episode 目标")
     private String episodePrimaryGoal;
 
+    @Schema(description = "本人接诊：仅表示意图，主责由服务端确定")
+    private Boolean selfResponsible;
+
+    @Schema(description = "单次建档意图编号，重试使用同一 UUID")
+    private String createRequestId;
+
 }

@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 
 const derive = promisify(deriveAsync)
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
-const MIN_PASSWORD_LENGTH = 16
+const MIN_PASSWORD_LENGTH = 8
 
 function invalid(message) { throw new Error(message) }
 
@@ -47,7 +47,7 @@ export class SecretVault {
 
 export async function hashOwnerPassword(password) {
   if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH ||
-    password.length > 256) invalid('Owner password must be 16–256 characters')
+    password.length > 256) invalid('Owner password must be 8–256 characters')
   const salt = randomBytes(16)
   const digest = await derive(password, salt, 64, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 })
   return ['scrypt-v1', salt.toString('base64url'), digest.toString('base64url')].join('.')

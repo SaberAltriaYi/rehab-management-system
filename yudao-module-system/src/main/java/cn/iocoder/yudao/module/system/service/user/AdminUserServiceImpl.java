@@ -95,6 +95,9 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Autowired(required = false)
     private TenantLicenseGuard tenantLicenseGuard;
 
+    @Autowired(required = false)
+    private cn.iocoder.yudao.module.system.service.saas.SaasStaffWriteGuard saasStaffWriteGuard;
+
     private void reserveActiveStaffSeat(boolean addingSeat) {
         if (tenantLicenseGuard != null && tenantLicenseGuard.isEnforced()) {
             tenantLicenseGuard.reserveSeat(TenantContextHolder.getTenantId(), addingSeat);
@@ -251,6 +254,8 @@ public class AdminUserServiceImpl implements AdminUserService {
     public void updateUserStatus(Long id, Integer status) {
         // 校验用户存在
         AdminUserDO existingUser = validateUserExists(id);
+        if (saasStaffWriteGuard != null && CommonStatusEnum.isDisable(status))
+            saasStaffWriteGuard.protectRemoval(Collections.singleton(id));
         // Re-enable consumes a seat. Disabled or already enabled user does not.
         reserveActiveStaffSeat(CommonStatusEnum.isEnable(status)
                 && !CommonStatusEnum.isEnable(existingUser.getStatus()));
@@ -273,6 +278,8 @@ public class AdminUserServiceImpl implements AdminUserService {
     public void deleteUser(Long id) {
         // 1. 校验用户存在
         AdminUserDO user = validateUserExists(id);
+        if (saasStaffWriteGuard != null) saasStaffWriteGuard.protectRemoval(Collections.singleton(id));
+        oauth2TokenService.removeAccessToken(id, UserTypeEnum.ADMIN.getValue());
 
         // 2.1 删除用户
         userMapper.deleteById(id);
@@ -288,6 +295,8 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteUserList(List<Long> ids) {
+        if (saasStaffWriteGuard != null) saasStaffWriteGuard.protectRemoval(ids);
+        ids.forEach(id -> oauth2TokenService.removeAccessToken(id, UserTypeEnum.ADMIN.getValue()));
         // 1. 批量删除用户
         userMapper.deleteByIds(ids);
 
@@ -557,6 +566,10 @@ public class AdminUserServiceImpl implements AdminUserService {
             updateUser.setId(existUser.getId());
             reserveActiveStaffSeat(CommonStatusEnum.isEnable(updateUser.getStatus())
                     && !CommonStatusEnum.isEnable(existUser.getStatus()));
+            if (saasStaffWriteGuard != null && CommonStatusEnum.isDisable(updateUser.getStatus())) {
+                saasStaffWriteGuard.protectRemoval(Collections.singleton(existUser.getId()));
+                oauth2TokenService.removeAccessToken(existUser.getId(), UserTypeEnum.ADMIN.getValue());
+            }
             userMapper.updateById(updateUser);
             respVO.getUpdateUsernames().add(importUser.getUsername());
         });

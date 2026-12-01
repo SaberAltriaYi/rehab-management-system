@@ -25,6 +25,8 @@
       class="mb-12px"
     />
     <template v-else-if="protocolDefinition">
+      <el-alert type="warning" :closable="false" class="mb-12px"
+        title="ADDS 现行分解流程待专业签核；历史 ODS 仅供回看，不作为新 ADDS 评分或训练依据。" />
       <el-alert
         :closable="false"
         type="warning"
@@ -56,13 +58,18 @@
           <template #title>
             <div class="workflow-title">
               <span>{{ item.definition.name }}</span>
-              <el-tag :type="stageTagType(item.stage)" size="small">{{ stageLabel(item.stage) }}</el-tag>
+              <el-tag :type="stageTagType(item.stage)" size="small">{{ item.result.review_required ? '待复核' : stageLabel(item.stage) }}</el-tag>
               <el-tag :type="workflowStatusType(item.result.status)" size="small">
                 {{ workflowStatusLabel(item.result.status) }}
               </el-tag>
             </div>
           </template>
 
+          <el-alert v-if="item.result.review_required" type="warning" :closable="false" class="mb-12px"
+            title="初筛触发结果已改变。原分解记录保留，不能作为本次确认结果；复核后可保留历史并重新开始。" />
+          <el-button v-if="item.result.review_required && item.definition.code !== 'ods'" type="warning" plain
+            @click="restartBranch(item.result, item.definition)">确认保留历史并重开分解</el-button>
+          <el-alert v-if="item.definition.code === 'ods'" type="warning" :closable="false" title="历史 ODS 路径：只读，现行 ADDS 待核。" />
           <el-alert
             v-if="item.stage !== 'DN'"
             :closable="false"
@@ -178,8 +185,13 @@
           </el-table>
 
           <el-form-item label="流程备注" class="mt-12px">
-            <el-input v-model="item.result.note" type="textarea" :rows="2" placeholder="记录分支选择、停止原因或人工复核事项" />
+            <el-input v-model="item.result.note" :disabled="item.result.review_required || item.definition.code === 'ods'" type="textarea" :rows="2" placeholder="记录分支选择、停止原因或人工复核事项" />
           </el-form-item>
+          <el-collapse v-if="item.result.review_history?.length" class="mb-12px">
+            <el-collapse-item title="历史复核快照（只读，不计入当前结果）" name="history">
+              <pre style="white-space: pre-wrap; overflow-wrap: anywhere">{{ JSON.stringify(item.result.review_history, null, 2) }}</pre>
+            </el-collapse-item>
+          </el-collapse>
         </el-collapse-item>
       </el-collapse>
     </template>
@@ -193,6 +205,10 @@ import { getRehabSfmaBookProtocol } from '@/api/rehab/assessment'
 import {
   buildDefaultSfmaBookProtocolData,
   buildDefaultSfmaBookStepResult,
+  archiveWorkflowForReview,
+  reconcileWorkflowTriggers,
+  restartReviewedWorkflow,
+  workflowHasRecordedData,
   SfmaBookProtocolData,
   SfmaBookProtocolDefinition,
   SfmaBookStepDefinition,
@@ -259,6 +275,7 @@ const initializeWorkflows = () => {
       (existing?.steps || []).filter((step) => !!step.test_code).map((step) => [step.test_code, step])
     )
     localData.workflows[definition.code] = {
+      ...existing,
       workflow_code: definition.code,
       workflow_name_zh: definition.name,
       status: existing?.status || 'not_started',
@@ -314,7 +331,9 @@ const stageWeight = (stage: string) => (stage === 'DN' ? 1 : stage === 'FP' ? 2 
 const activeWorkflows = computed(() => {
   if (!topTierComplete.value || !protocolDefinition.value) return []
   return protocolDefinition.value.workflows
-    .filter((definition) => triggerClassifications(definition).length > 0)
+    .filter((definition) => triggerClassifications(definition).length > 0 ||
+      localData.workflows[definition.code]?.review_required ||
+      (definition.code === 'ods' && workflowHasRecordedData(localData.workflows[definition.code])))
     .map((definition) => ({
       definition,
       result: localData.workflows[definition.code],
@@ -346,6 +365,7 @@ const stepHasPain = (step: ReturnType<typeof buildDefaultSfmaBookStepResult>) =>
 const firstPainIndex = (workflow: SfmaBookWorkflowResult) => workflow.steps.findIndex(stepHasPain)
 
 const isStoppedStep = (workflow: SfmaBookWorkflowResult, index: number) => {
+  if (workflow.review_required || workflow.workflow_code === 'ods') return true
   const painIndex = firstPainIndex(workflow)
   return painIndex >= 0 && index > painIndex
 }
@@ -360,9 +380,16 @@ const isResultDisabled = (
 }
 
 const normalizeWorkflow = (workflow: SfmaBookWorkflowResult) => {
+  if (workflow.review_required || workflow.workflow_code === 'ods') return
   // 同时清理旧页面渲染阶段可能遗留的空步骤，后端仍保持严格协议校验。
   workflow.steps = workflow.steps.filter((step) => !!step.test_code)
   const painIndex = firstPainIndex(workflow)
+  if (painIndex >= 0) {
+    const recordedDownstream = workflow.steps.slice(painIndex + 1).filter(step =>
+      step.status === 'completed' || !!(step.classification || step.left_classification || step.right_classification ||
+        step.value || step.left_value || step.right_value))
+    if (recordedDownstream.length) archiveWorkflowForReview(workflow, 'pain_stop', recordedDownstream)
+  }
   workflow.steps.forEach((step, index) => {
     if (painIndex >= 0 && index > painIndex) {
       step.status = 'stopped_due_to_pain'
@@ -412,13 +439,21 @@ const syncTriggersAndStatuses = () => {
   protocolDefinition.value?.workflows.forEach((definition) => {
     const workflow = localData.workflows[definition.code]
     if (!workflow) return
-    workflow.trigger_classifications = triggerClassifications(definition)
+    if (definition.code === 'ods') return
+    reconcileWorkflowTriggers(workflow, triggerClassifications(definition))
     normalizeWorkflow(workflow)
   })
-  const firstActive = activeWorkflows.value[0]?.definition.code
+  const firstActive = (activeWorkflows.value.find(item => item.result.review_required || item.result.status === 'in_progress') ||
+    activeWorkflows.value[0])?.definition.code
   if (firstActive && !expandedWorkflows.value.length) {
     expandedWorkflows.value = [firstActive]
   }
+}
+
+const restartBranch = (workflow: SfmaBookWorkflowResult, definition: SfmaBookWorkflowDefinition) => {
+  if (definition.code === 'ods' || !topTierComplete.value) return
+  restartReviewedWorkflow(workflow, triggerClassifications(definition))
+  normalizeWorkflow(workflow)
 }
 
 watch(() => props.topTier, syncTriggersAndStatuses, { deep: true })

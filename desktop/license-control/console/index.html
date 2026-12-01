@@ -4,96 +4,214 @@
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
   <meta name="referrer" content="no-referrer"/>
-  <title>Rehab · 软件所有者授权管理台</title>
+  <title>Owner 机构管理台</title>
+  <link rel="manifest" href="/owner/console/manifest.webmanifest"/>
+  <link rel="icon" href="/owner/console/icon.svg" type="image/svg+xml"/>
+  <meta name="theme-color" content="#173f37"/>
+  <meta name="apple-mobile-web-app-title" content="Owner 机构管理台"/>
   <link rel="stylesheet" href="/owner/console/styles.css"/>
   <script type="module" src="/owner/console/app.mjs"></script>
 </head>
-<body>
-<main>
-  <header class="top"><div><span class="eyebrow">独立授权控制面 · 仅软件所有者</span><h1>工作室许可证管理</h1>
-  <p>独立 MFA 身份 · 不接入康复患者数据库</p></div>
-  <span id="connection" role="status">尚未登录</span></header>
-
+<body class="owner-v2">
+<main class="owner-shell">
+<header class="top owner-header"><div class="brand"><span class="brand-mark" aria-hidden="true">R</span><div><span class="eyebrow">OWNER STUDIO</span><h1>机构管理台</h1></div></div><span id="connection" class="session-pill" role="status">尚未登录</span></header>
   <section class="panel" id="auth-panel" aria-label="软件所有者登录">
     <h2>所有者双因素登录</h2>
     <form id="login-form">
       <label>所有者用户名 <input name="username" required autocomplete="username" maxlength="40" /></label>
       <label>所有者密码 <input name="password" type="password" required autocomplete="current-password" /></label>
-      <label>TOTP 动态验证码 <input name="totp" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" /></label>
-      <button type="submit">验证身份并登录</button>
+      <label id="login-mfa" hidden>TOTP 动态验证码
+        <input name="totp" type="text" inputmode="numeric" autocomplete="one-time-code"
+          pattern="[0-9]{6}" minlength="6" maxlength="6" aria-label="六位 TOTP 动态验证码" />
+      </label>
+      <button type="submit" id="login-next">继续</button><button type="button" id="login-back" class="outline" hidden>返回账号密码</button>
     </form>
+    <details class="utility-panel"><summary>无法登录？</summary><p class="hint">核对入口、账号密码与认证器时间。不要连续重试错误验证码。</p><a href="/owner/recovery">本机 MFA 恢复</a></details>
     <p class="hint">会话令牌仅保存在当前页面内存；刷新或关闭页面必须重新登录，不使用浏览器持久存储。</p>
   </section>
-  <div id="owner-content" hidden>
-    <nav class="toolbar" aria-label="所有者操作">
-      <button id="refresh" type="button">刷新申请与审计</button>
-      <button id="stepup" type="button" class="outline">重新验证 TOTP</button>
-      <button id="logout" type="button" class="outline">注销会话</button>
-    </nav>
-    <section class="panel">
-      <div class="section-heading"><h2>待审批工作室</h2><span id="application-count" aria-live="polite">—</span></div>
-      <div class="table-scroll"><table><thead><tr><th>工作室</th><th>租户 / 设备编号</th><th>申请状态</th><th>操作</th></tr></thead><tbody id="applications"></tbody></table></div>
-      <p class="hint">审批只签发软件许可；不授予所有者查看任何康复病历的权限。拒绝与审批均记录审计。</p>
-    </section>
-    <section class="grid2">
-      <section class="panel">
-        <h2>审批、续费、扩容策略</h2>
+<div id="owner-content" hidden>
+<aside class="owner-sidebar" aria-label="平台导航"><span class="nav-caption">业务管理</span><nav class="owner-nav"><button type="button" data-view="overview" aria-current="page">▣　机构</button><button type="button" data-view="pending">▤　待办 <span id="nav-pending" class="nav-count">0</span></button></nav><span class="nav-caption">平台设置</span><nav class="owner-nav"><button type="button" data-view="audit">≡　操作记录</button><button type="button" data-view="settings">⚙　系统维护</button></nav><div class="sidebar-bottom"><a href="/owner/register" target="_blank" rel="noopener">机构注册入口 ↗</a><button id="logout" type="button" class="outline">退出登录</button></div></aside>
+<div class="owner-main"><div class="workspace-heading"><div><span class="eyebrow">平台 / <span id="breadcrumb">机构</span></span><h2 id="view-title">机构管理</h2><p id="view-description" class="hint">集中处理机构申请与授权。</p></div><div class="toolbar"><button id="refresh" type="button" class="outline">刷新数据</button><button id="stepup" type="button" class="outline">MFA 再认证</button></div></div>
+<p id="connection-error" class="selection-status warning" role="alert" hidden>连接中断。请刷新核对实际状态；不要重复提交。</p><p id="workflow-status" class="workflow-status" role="status"></p>
+<section id="overview-stats" hidden class="metrics" aria-label="工作台概览"><button type="button" class="metric" data-view="pending"><span>待处理申请</span><strong id="metric-pending">—</strong><small>进入审批 →</small></button><button type="button" class="metric" data-view="organizations"><span>已批准机构</span><strong id="metric-approved">—</strong><small>查看机构 →</small></button><button type="button" class="metric" data-filter="activation"><span>待激活 / 开通异常</span><strong id="metric-activation">—</strong><small>查看开通状态 →</small></button><button type="button" class="metric" data-filter="active"><span>Owner 记录已激活</span><strong id="metric-active">—</strong><small>需以 Core 实际回读为准</small></button></section>
+<div id="institution-workspace" class="institution-workspace"><section id="list-page" class="panel"><div class="section-heading"><h2 id="list-title">全部机构申请</h2><span id="application-count" aria-live="polite">—</span></div><div class="list-tools"><label>搜索机构<input id="institution-search" type="search" placeholder="名称、联系人或机构编号" autocomplete="off"/></label><label>状态<select id="institution-filter"><option value="all">全部</option><option value="pending">待审核 / 待补充</option><option value="approved">已批准</option><option value="activation">待激活 / 开通异常</option><option value="active">Owner 记录已激活</option><option value="rejected">已驳回</option></select></label></div><div id="institution-cards" class="institution-cards"></div><details id="legacy-table" class="utility-panel" hidden><summary>详细申请记录</summary><div class="table-scroll"><table><thead><tr><th>机构</th><th>申请时间（北京时间）</th><th>机构信息</th><th>状态</th><th>操作</th></tr></thead><tbody id="applications"></tbody></table></div></details><p id="empty-list" class="empty-state" hidden>没有符合筛选条件的机构。</p><p id="pending-action-result" class="selection-status" role="status" aria-live="polite" hidden></p></section>
+<section id="detail-page" class="institution-detail panel" hidden><div class="detail-heading"><button id="back-to-list" type="button" class="outline">← 返回列表</button><div><span id="detail-kind" class="eyebrow"></span><h2 id="detail-name">机构详情</h2><span id="detail-status" class="status-chip"></span></div></div><div id="detail-contact" class="detail-contact"></div><div id="detail-meta" class="tenant-facts"></div><nav id="detail-tabs" class="detail-tabs" aria-label="机构详情"><button type="button" data-detail="summary" aria-current="page">服务</button><button type="button" data-detail="history">操作记录</button></nav>
+      <section class="panel" id="policy-panel" hidden>
+        <h2 id="policy-heading">授权条款</h2>
+        <p id="selection-status" class="selection-status" role="status">先在上方申请列表选择“审核”或“维护”。系统会自动带入租户和当前策略。</p>
+        <button id="use-default-policy" type="button" class="outline">填入标准策略（可修改）</button>
         <form id="policy-form">
+          <div id="unified-approval-summary" hidden>
+            <p><strong>包含康复主系统、运动评估、家庭训练</strong></p>
+            <p>员工席位上限：20 人 · 沿用标准套餐及有效期</p>
+            <p id="applicant-binding-status" class="hint"></p>
+          </div>
+          <div id="legacy-policy-fields">
           <label>到期日期 <input name="expiry" type="datetime-local" required /></label>
-          <label>员工席位数 <input name="seats" type="number" min="1" max="2147483647" value="6" required /></label>
-          <label class="check"><input name="unlimited" type="checkbox" checked/> 许可证明确签署无限员工席位（默认；定额合同可取消勾选）</label>
+          <label>员工席位数 <input name="seats" type="number" min="1" max="2147483647" placeholder="先取消无限再填写席位" aria-describedby="seat-mode-status" required /></label>
+          <label class="check"><input name="unlimited" type="checkbox" checked/> 不限制员工席位（无限）</label>
+          <p id="seat-mode-status" class="hint" role="status">当前选择无限席位，数字输入不参与许可证签发。</p>
           <label>最大部署实例数 <input name="installations" type="number" min="1" max="100000" value="1" required /></label>
-          <label>授权模块（逗号分隔） <input name="modules" value="rehab,report" maxlength="2100" required /></label>
+          <label class="check"><input name="mainSystem" type="checkbox" checked/> <strong>授权主系统（Rehab Core）</strong></label>
+          <p class="hint">勾选后，许可证包含 rehab 主系统权限。审批只签发许可证；负责人随后在公开申请查询页自行激活管理员账号。取消勾选不会创建主系统账号。</p>
+          <fieldset id="license-modules" class="module-picker"><legend>选择授权服务</legend><label class="check"><input type="checkbox" name="motionModule" checked/> 运动评估</label><label class="check"><input type="checkbox" name="reportModule" checked/> 报告服务</label><div id="existing-modules" class="hint" hidden></div><p class="hint">仅调整许可证模块；实际 Core 功能及员工权限需独立核验。家庭训练请在服务页办理。</p></fieldset>
           <label>人工审核理由 <textarea name="reason" maxlength="240" rows="3" placeholder="填写审批或变更理由"></textarea></label>
-          <p class="hint">先在申请列表选中待审批工作室。确认并完成新一次 MFA 后才会签发。</p>
-          <button id="approve" type="button" disabled>批准当前选中的申请</button>
-          <button id="reject" type="button" class="danger" disabled>拒绝当前选中的申请</button>
+          </div>
+          <p id="approval-action-guide" class="selection-status" role="status">填写策略后，还必须在上方申请表格中点击对应申请的“审核”。已批准申请请由负责人使用原申请查询密钥完成管理员激活。</p>
+          <button id="approve" type="button">批准申请</button>
+          <button id="reject" type="button" class="danger">驳回申请</button>
+          <button type="button" id="update-policy" hidden>保存授权条款</button>
+          <p id="tenant-policy-result" class="selection-status" role="status" hidden></p>
         </form>
       </section>
-      <section class="panel">
-        <h2>已批准租户维护</h2>
+      <section class="panel" id="tenant-panel" hidden>
+        <h2>机构服务</h2>
         <form id="tenant-form">
-          <label>租户 UUID <input name="tenantId" required placeholder="从申请列表复制小写 UUID"/></label>
-          <button type="submit" class="outline">查询当前许可</button>
-          <div id="tenant-status" aria-live="polite"></div>
-          <button type="button" id="update-policy">按左侧策略续期/扩容</button>
-          <button type="button" id="suspend" class="warning">暂停此租户</button>
-          <button type="button" id="resume" class="outline">恢复此租户</button>
-          <button type="button" id="revoke" class="danger">永久撤销此租户</button>
-        </form>
-        <hr/>
-        <h2>离线许可证签发</h2>
-        <form id="offline-form">
-          <label>已批准租户 UUID <input name="tenantId" required /></label>
-          <label>已批准安装实例 UUID <input name="installationId" required /></label>
-          <button type="submit">MFA 审批并生成 .rehab-license 文件</button>
+          <input type="hidden" name="tenantId" required />
+          <div id="tenant-status" class="compact-status" aria-live="polite"></div><div id="tenant-facts" class="tenant-facts"></div>
+          <p id="tenant-action-guide" class="selection-status" role="status">先从上方已批准申请点击“维护”，或填入租户 UUID 后点击“查询当前许可”。续期、暂停、恢复及开通属于不同操作。</p>
+          <details class="provision-panel" id="seat-panel">
+            <summary>调整席位上限</summary>
+            <p class="hint">只调整席位，其他合同条款保持不变。</p>
+            <label>调整后的员工席位数 <input name="seatOnly" type="number" min="1" max="2147483647" placeholder="例如 20" /></label>
+            <button type="button" id="update-seats-only">只修改员工席位（需 MFA）</button>
+            <p id="seat-only-result" class="selection-status" role="status" aria-live="polite">先选择已批准租户的“维护”，填写新的席位数。</p>
+          </details>
+          <section id="approved-provision-panel" class="provision-panel" hidden>
+            <h3>已批准机构 · 管理员激活状态</h3>
+            <p class="hint">Owner 只维护许可证；管理员账号由申请负责人通过原申请查询页自行激活。</p>
+            <p id="approved-provision-status" role="status"></p>
+          </section>
+          <section class="module-entry" id="module-panel" aria-label="业务模块"><div id="service-core" class="service-row"></div><div id="service-motion" class="service-row"></div><div id="service-hep" class="service-row"></div>
+            <button type="button" id="hep-open" hidden>家庭训练维护</button>
+            <button type="button" id="permission-open" class="outline" hidden>平台权限维护</button>
+            <p id="module-entry-status" class="hint" role="status" hidden></p>
+          </section>
+          <details class="utility-panel" id="lifecycle-panel">
+            <summary>停用与恢复</summary>
+            <div class="toolbar">
+              <button type="button" id="suspend" class="warning">暂停</button>
+              <button type="button" id="resume" class="outline">恢复</button>
+              <button type="button" id="revoke" class="danger">永久撤销</button>
+            </div>
+          </details>
         </form>
       </section>
-    </section>
-    <section class="grid2">
-      <section class="panel">
-        <h2>设备更换人工审核</h2>
+        <section id="permission-workspace" class="provision-panel permission-workspace" hidden
+                 aria-label="已批准机构权限管理">
+          <div class="section-heading">
+            <h3>机构权限管理 · 当前 Core 实际状态</h3>
+            <button type="button" id="permission-close" class="outline">关闭工作区</button>
+          </div>
+          <p id="permission-state" class="selection-status" role="status" aria-live="polite">选择已批准且 ACTIVE 的机构后加载。</p>
+          <div id="permission-context" class="permission-context"></div><section id="permission-unavailable" class="selection-status warning" role="status" hidden><h3>暂时无法读取机构权限</h3><p id="permission-unavailable-reason"></p><button id="permission-retry" type="button" class="outline">重新核验连接</button></section>
+          <section class="hep-module" id="hep-module" aria-label="HEP 家庭训练开通">
+            <div class="section-heading"><h3>HEP 家庭训练</h3><span id="hep-status" class="module-badge" role="status">未核验</span></div>
+            <div id="hep-conditions" class="hep-conditions"></div>
+            <p id="hep-next" class="selection-status" role="status">需读取 Core 当前实际权限。</p>
+            <p id="hep-request-status" class="hint" role="status"></p>
+            <div class="toolbar">
+              <button type="button" id="hep-enable" disabled>开通家庭训练</button>
+              <button type="button" id="hep-manage" class="outline" disabled>管理人员权限</button>
+              <button type="button" id="hep-request" disabled>申请开通审核（Owner MFA）</button>
+              <button type="button" id="hep-reload" class="outline">刷新开通状态</button>
+            </div>
+            <p class="hint">申请记录进入 Owner 审计，供有权平台管理者审核。不会自动扩大套餐、授予临床签发或分配患者。</p>
+          </section>
+          <details class="utility-panel" id="permission-advanced" open>
+          <summary>其他功能、人员与审计</summary>
+          <div class="section-heading">
+            <h3>机构功能与岗位</h3>
+            <button type="button" id="permission-reload" class="outline">重新读取 Core</button>
+          </div>
+          <label>按业务模块筛选 <select id="permission-module-filter"><option value="">全部模块</option></select></label><label>搜索业务名称（可选）
+            <input type="search" id="permission-search" placeholder="例如：患者、评估、训练、报告" autocomplete="off" />
+          </label>
+          <div id="permission-features" class="permission-features" aria-live="polite"></div>
+          <h3>二、岗位权限与固定模板</h3>
+          <p class="hint">临床审核签发、平台管理和基础设施权限属于保护范围。机构套餐包含功能，不代表任何成员自动获得该操作权限。</p>
+          <div id="permission-roles" class="permission-roles"></div>
+          <h3>三、人员授权（仅允许治疗师岗位）</h3>
+          <label>搜索本机构员工
+            <input type="search" id="permission-staff-search" autocomplete="off" placeholder="用户名或显示名称" />
+          </label>
+          <div id="permission-members" class="permission-members"></div>
+          <h3>四、实际生效权限</h3>
+          <p class="hint">点击人员查看个人有效菜单与接口权限，了解套餐、岗位和保护条件之间的关系。</p>
+          <div id="permission-effective" class="selection-status"></div>
+          <h3>五、预览影响 → 确认保存 → 回读核对</h3>
+          <div class="toolbar">
+            <button type="button" id="permission-preview">预览变更影响</button>
+            <button type="button" id="permission-commit" class="warning" disabled>Owner MFA 确认并保存</button>
+          </div>
+          <div id="permission-impact" class="permission-impact" aria-live="polite"></div>
+          <p id="permission-save-status" class="selection-status" role="status" aria-live="polite">编辑尚未保存。每次保存都要求当前版本和 Owner MFA 一致。</p>
+          <h3>六、审计与受控恢复</h3>
+          <button type="button" id="permission-history-refresh" class="outline">刷新 Core 变更审计</button>
+          <div id="permission-history" class="permission-history" aria-live="polite"></div>
+          </details>
+        </section>
+<section id="institution-history" hidden><h3>本机构操作记录</h3><div id="institution-audit" class="audit"></div></section>
+<section id="review-extra" hidden class="toolbar"></section>
+</section></div>
+<section id="settings-page" hidden><h3 class="section-kicker">安全与维护</h3>
+      <section class="panel utility-panel" aria-label="运行版本和维护确认">
+        <h3>运行版本与维护状态</h3>
+        <p class="hint">仅显示已取得的状态回执及候选构建证据，不签署、不触发恢复。每次回读有效展示 15 秒。</p>
+        <button type="button" class="outline" id="maintenance-refresh">刷新四端状态</button>
+        <p id="maintenance-progress" class="selection-status" role="status">尚未读取</p>
+        <p id="maintenance-summary" class="hint">未确认可写</p>
+        <p id="maintenance-operation" class="hint"></p>
+        <div class="table-scroll"><table class="maintenance-table"><thead><tr><th>服务</th><th>候选发布包预期</th><th>运行版本核验</th><th>当前模式 / 确认</th><th>本次回执 / 最后确认</th></tr></thead><tbody id="maintenance-services"></tbody></table></div>
+        <p id="maintenance-staff" class="hint"></p>
+      </section>
+      <details class="panel utility-panel">
+        <summary>平台维护 · 机构权限与合同</summary>
+        <p class="hint">仅限受权平台维护并保留审计；机构日常成员管理请使用主系统。</p>
+        <label>机构 <select id="maintenance-tenant"><option value="">选择机构</option></select></label>
+        <button type="button" id="maintenance-permissions" class="outline">进入平台权限维护</button>
+        <button type="button" id="maintenance-contract" class="outline">进入合同维护</button>
+      </details>
+    <details class="panel utility-panel" id="core-recovery-panel" hidden aria-label="本机 Core 管理员账号恢复">
+      <summary>安全运维 · 本机管理员密码恢复</summary>
+      <p class="hint">此处统一处理 Owner 验证和恢复授权，不需要到机构审批/已批准租户维护栏目操作。
+        先在本机“康复管理员恢复维护工具”点击“生成新的挑战码”，复制当前 43 位设备挑战码到下面。
+        此操作仅授权租户 1、用户 ID 1 的 <code>admin</code> 密码重设，不修改账号名称、机构许可证或患者资料。
+        需软件所有者重新验证 TOTP；授权码仅显示一次，120 秒后失效。
+        <strong>签发授权后，仍须回到本机维护工具输入授权码及新密码执行加密备份、密码恢复和旧会话撤销；Owner 网页不会读取 Core 新密码。</strong></p>
+      <p id="core-recovery-status" class="selection-status" role="status">正在核验本机恢复授权窗口…</p>
+      <form id="core-recovery-form">
+        <label>启动器设备挑战码
+          <input name="deviceChallenge" required minlength="43" maxlength="43" pattern="[A-Za-z0-9_-]{43}" autocomplete="off" />
+        </label>
+        <button type="submit" class="warning">Owner MFA 核验并签发一次性恢复授权码</button>
+        <label>一次性恢复授权码（只显示在本次操作中）
+          <input id="core-recovery-code" readonly autocomplete="off" aria-label="复制到本机桌面启动器的一次性恢复授权码" />
+        </label>
+        <p id="core-recovery-expiry" class="hint" role="status"></p>
+      </form>
+    </details>
+      <details class="panel utility-panel">
+        <summary>安全运维 · 设备更换</summary>
         <p class="hint">新设备的公钥/持有证明来自 L3，必须核验旧设备管理员与机构归属，不接受自行复制许可证。</p>
         <form id="replace-form">
           <label>新设备申请 JSON <textarea name="request" rows="8" required placeholder="粘贴 L3 生成的换机 JSON（不含私钥）"></textarea></label>
           <button type="submit" class="warning">重新 MFA 核验后批准换机</button>
         </form>
-      </section>
-      <section class="panel">
-        <h2>事件审计</h2>
-        <div id="audit" class="audit" aria-live="polite"></div>
+      </details>
+        <details class="utility-panel">
+        <summary>离线许可证签发</summary>
+        <form id="offline-form">
+          <label>已批准租户 UUID <input name="tenantId" required /></label>
+          <label>已批准安装实例 UUID <input name="installationId" required /></label>
+          <button type="submit">MFA 审批并生成 .rehab-license 文件</button>
+        </form>
+        </details>
+</section>
+<section id="audit-page" hidden><section class="panel"><h2>操作审计</h2>        <div id="audit" class="audit" aria-live="polite"></div>
         <button type="button" id="checkpoint" class="outline">生成签名审计锚点（复制）</button>
         <p class="hint">仅保留链头摘要；必须将锚点归档至独立不可变更的 WORM 审计存储。</p>
-      </section>
-    </section>
-    <section class="panel"><h2>密钥治理</h2>
-      <p>直接轮换会立刻启用新签发密钥。<strong>必须先通过已签名发行渠道，将新可信公钥分发给全部客户端。</strong></p>
-      <button type="button" id="rotate" class="warning" disabled>密钥轮换（待受控发布流程启用）</button>
-      <p class="hint">L4 不开放直接点击轮换，以免新许可无法被现有工作室验证。API 级轮换与紧急吊销属于经过安全审查的独立运维流程，生产发布仍为 NO-GO。</p>
-    </section>
-  </div>
-  <output id="feedback" role="status" aria-live="polite"></output>
-  <footer>此控制面仅处理授权申请、组织实例与审计元数据。不得上传患者文件、视频或病历。</footer>
-</main>
-</body>
-</html>
+</section></section>
+</div></div>
+<dialog id="operation-dialog" aria-labelledby="dialog-title"><form method="dialog" id="dialog-form"><h2 id="dialog-title">确认操作</h2><p id="dialog-message"></p><label id="dialog-field" hidden>输入内容<input id="dialog-input" autocomplete="off"/></label><p id="dialog-error" role="alert" class="hint"></p><div class="toolbar"><button id="dialog-cancel" type="button" class="outline">取消</button><button id="dialog-confirm" type="submit">确认</button></div></form></dialog>
+<output id="feedback" role="status" aria-live="polite"></output><footer>仅处理机构、授权及审计元数据 · 不处理患者病历</footer></main></body></html>

@@ -67,6 +67,19 @@ export interface NasmDaviesTrial {
 
 export interface NasmCesFormData {
   basic_info: NasmCesBasicInfo
+  source_transfer?: {
+    source_assessment_id: number
+    source_assessment_no?: string
+    source_date: string
+    source_version: string
+    findings: Array<{ id: string; movement: string; side: string; classification: string; observation: string }>
+  }
+  clinical_followup: {
+    observed_compensation: string
+    hypothesis_to_check: string
+    supplemental_exam: string
+    confirmed_training_focus: string
+  }
   transition_assessments: Record<string, any>
   dynamic_assessments: Record<string, any>
   upper_extremity_davies_test: {
@@ -319,6 +332,12 @@ const buildDaviesDefaultTrials = (): NasmDaviesTrial[] => {
 
 export const buildDefaultNasmCesFormData = (): NasmCesFormData => {
   return {
+    clinical_followup: {
+      observed_compensation: '',
+      hypothesis_to_check: '',
+      supplemental_exam: '',
+      confirmed_training_focus: ''
+    },
     basic_info: {
       name: '',
       age: null,
@@ -485,8 +504,8 @@ export const sumDaviesRepetitions = (trials?: NasmDaviesTrial[]): number | null 
     return null
   }
   const values = trials
-    .map((item) => Number(item.repetition_count))
-    .filter((item) => !Number.isNaN(item) && item >= 0)
+    .map((item) => item.repetition_count)
+    .filter((item): item is number => typeof item === 'number' && Number.isFinite(item) && item >= 0)
   if (!values.length) {
     return null
   }

@@ -24,6 +24,8 @@ import cn.iocoder.yudao.module.system.api.social.dto.SocialWxPhoneNumberInfoResp
 import cn.iocoder.yudao.module.system.enums.logger.LoginLogTypeEnum;
 import cn.iocoder.yudao.module.system.enums.logger.LoginResultEnum;
 import cn.iocoder.yudao.module.system.enums.oauth2.OAuth2ClientConstants;
+import cn.iocoder.yudao.module.system.framework.maintenance.V6MaintenancePolicy;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.system.enums.sms.SmsSceneEnum;
 import cn.iocoder.yudao.module.system.enums.social.SocialTypeEnum;
 import lombok.extern.slf4j.Slf4j;
@@ -59,6 +61,24 @@ public class MemberAuthServiceImpl implements MemberAuthService {
     private SocialClientApi socialClientApi;
     @Resource
     private OAuth2TokenCommonApi oauth2TokenApi;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private V6MaintenancePolicy v6MaintenancePolicy;
+
+    /** During TEST, only a pre-existing approved member may receive/consume
+     * actual SMS OTP; the ordinary implicit auto-registration is forbidden. */
+    private void requireV6ApprovedMemberSms(String mobile) {
+        if (v6MaintenancePolicy == null) return;
+        V6MaintenancePolicy.Snapshot policy = v6MaintenancePolicy.current();
+        if (V6MaintenancePolicy.NORMAL.equals(policy.mode)) return;
+        MemberUserDO member = mobile == null ? null : userService.getUserByMobile(mobile);
+        Long tenant = TenantContextHolder.getTenantId();
+        if (member == null || tenant == null || member.getId() == null ||
+                member.getTenantId() == null || !tenant.equals(member.getTenantId()) ||
+                !CommonStatusEnum.ENABLE.getStatus().equals(member.getStatus()) ||
+                !policy.user("CORE_MEMBER",tenant,member.getId())) {
+            throw exception(AUTH_LOGIN_USER_DISABLED);
+        }
+    }
 
     @Override
     public AppAuthLoginRespVO login(AppAuthLoginReqVO reqVO) {
@@ -79,6 +99,7 @@ public class MemberAuthServiceImpl implements MemberAuthService {
     @Override
     @Transactional
     public AppAuthLoginRespVO smsLogin(AppAuthSmsLoginReqVO reqVO) {
+        requireV6ApprovedMemberSms(reqVO.getMobile());
         // 校验验证码
         String userIp = getClientIP();
         smsCodeApi.useSmsCode(AuthConvert.INSTANCE.convert(reqVO, SmsSceneEnum.MEMBER_LOGIN.getScene(), userIp));
@@ -220,6 +241,7 @@ public class MemberAuthServiceImpl implements MemberAuthService {
 
     @Override
     public void sendSmsCode(Long userId, AppAuthSmsSendReqVO reqVO) {
+        requireV6ApprovedMemberSms(reqVO.getMobile());
         // 情况 1：如果是修改手机场景，需要校验新手机号是否已经注册，说明不能使用该手机了
         if (Objects.equals(reqVO.getScene(), SmsSceneEnum.MEMBER_UPDATE_MOBILE.getScene())) {
             MemberUserDO user = userService.getUserByMobile(reqVO.getMobile());

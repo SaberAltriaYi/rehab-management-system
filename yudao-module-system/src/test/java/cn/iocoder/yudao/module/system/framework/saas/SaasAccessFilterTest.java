@@ -53,6 +53,31 @@ class SaasAccessFilterTest {
         denied("POST","/admin-api/system/captcha/check/extra",false);
         denied("POST","/app-api/system/captcha/get",false);
     }
+    @Test void ownerMachineRoutesReachTheirOwnAuthenticationOnlyForExactPost() throws Exception {
+        String base="/admin-api/system/saas/internal/permissions/";
+        for(String action : new String[]{"snapshot","history","preview","commit","restore-preview"}) {
+            FilterChain chain=mock(FilterChain.class);
+            MockHttpServletRequest req=new MockHttpServletRequest("POST",base+action);
+            MockHttpServletResponse res=new MockHttpServletResponse();
+            filter.doFilter(req,res,chain);
+            verify(chain).doFilter(req,res);
+        }
+        verifyNoInteractions(tenants,platform);
+        denied("GET",base+"snapshot",false);
+        denied("POST",base+"snapshot/extra",false);
+        denied("POST",base+"unrecognized",false);
+    }
+    @Test void hepInvitationPreviewReachesMachineAuthenticationOnlyOnExactPost() throws Exception {
+        String path="/admin-api/rehab/hep-bridge/internal/invitation-preview";
+        FilterChain chain=mock(FilterChain.class);
+        MockHttpServletRequest req=new MockHttpServletRequest("POST",path);
+        MockHttpServletResponse res=new MockHttpServletResponse();
+        filter.doFilter(req,res,chain);
+        verify(chain).doFilter(req,res);
+        verifyNoInteractions(tenants,platform);
+        denied("GET",path,false);
+        denied("POST",path+"/extra",false);
+    }
     private void denied(String method,String path,boolean controlPlane) throws Exception {
         reset(tenants,platform);
         if(controlPlane) when(platform.requireAdmin()).thenThrow(new IllegalStateException("denied"));

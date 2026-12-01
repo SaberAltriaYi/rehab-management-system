@@ -28,3 +28,23 @@
 027|c7a519052782f152175fa5dc316f3086ed951d815b6d9f558cdf2397852da56b|sql/mysql/rehab-saas-platform-v2.sql|SaaS 多租户平台套餐、平台管理员与用量
 028|95f0cd0e550ee274e49b574ce2f196e024a35d5557d138591bbcc2ef84bb8755|sql/mysql/rehab-saas-onboarding-v2.sql|SaaS 机构注册申请及平台操作审计
 029|3be02fe62ec4f06a590de9fa64efda16dc473bdc01fc32e48adb102c91b9b5ea|sql/mysql/rehab-saas-staff-invitations-v2.sql|SaaS 治疗师一次性邀请
+030|659db17ae877f55fa834192bd8db1facd3a36d4ecfc90bea119f583a1e22e891|sql/mysql/rehab-system-owner-tenant-v1.sql|系统拥有者租户总览权限
+031|27283e424befaf9122d5a2d35f237a0bbf5f44a66b195d180081545c59e06872|sql/mysql/rehab-crm-department-workspaces-v1.sql|CRM共享客户目录与部门私有工作台
+032|dff3739e966d9a09c0af346fd893778aba34ba0b42de55d9e3951069ffac567d|sql/mysql/rehab-motion-workspace-v1.sql|原生运动学工作区权限及版本化接收复核
+033|18169aa1e9a2009d3d53f99c2a7dd8ef338c74b6e8ec2eff86127681e3028343|sql/mysql/rehab-ai-plan-default-off-v1.sql|历史迁移恢复固定校验和后保持AI训练草稿关闭
+034|d2cf5c719ba6b4a5f50d6a040f0bfa57e7e922ce852460dc57c8bf02de6f336c|sql/mysql/rehab-native-legacy-constraints-v1.sql|原生旧库副本无损补齐康复关系约束
+035|16ba99cbf5ff51116b18edc52dcf4c0f9d532dec6f1fc42d0de7985d42361dfa|sql/mysql/rehab-patient-data-origin-v1.sql|患者模拟来源、可恢复归档与专属治理权限（不自动授予）
+036|a9bc632fa0ac91be76da659e93b8c7bd3053bbcda98cd69a470ddbe70f32246f|sql/mysql/rehab-report-generation-request-v1.sql|报告成功请求幂等账本（无临床正文、无原始请求编号）
+037|2943301355afbeaa3573a0693b96229e74b6cb931e39df85ba39d60c9c13077d|sql/mysql/rehab-hep-core-delivery-v1.sql|HEP临床动作处方版本及患者反馈与授权菜单
+038|9c95f9fee1c0f15b385159d62bffdab15a41a6cdc03e8a099f114a59c15942ba|sql/mysql/rehab-patient-home-invitation-menu-v1.sql|HEP患者邀请权限菜单修复（不改既有评估菜单及岗位）
+039|0fc3c666948d5022b834a17c0df4b1602e1c81adc0bd67126eee533bbd45f244|sql/mysql/rehab-motion-workspace-menu-id-isolation-v1.sql|恢复031 CRM合法菜单及原授权、隔离新运动学工作区菜单（不自动授岗）
+040|d4016fc6bbef3f7b2021b986fc805fd631d81cfec98219480ebad242f5a3a5e9|sql/mysql/rehab-hep-cross-tenant-grants-isolation-v1.sql|保留037历史但撤销其对非test系统租户角色自动增加的HEP授权
+041|c986e35fd93888db5f6d48688e288e7599a1b6f4b2a99934280336a4eb8b0ca6|sql/mysql/rehab-hep-independent-review-v1.sql|独立处方复核范围与状态审计（无自动授权）
+042|26c42cbac6d755ac326a6fede1e0497c84c9dcb6d4acadfbedfe98bf06a6e2df|sql/mysql/rehab-saas-provisioning-v3.sql|Owner机构不可变身份与开通幂等账本（已有结构兼容）
+043|2aea87dd1cd704dccb60a2e2d2c87ea3b5cfd0aa9efe34d19fb9b3effd6634ed|sql/mysql/rehab-saas-entitlement-sync-v4.sql|Owner机构授权同步版本控制（已有结构兼容）
+044|347eadc89d64fb5dc79cd7efd1a83352cb95f5fca6225ca257159cf50210fbd6|sql/mysql/rehab-owner-permission-ceiling-v1.sql|机构独立审批权限上限（空表，不自动授予）
+045|2a017b87ee453207564309c0a95ce4c752943f8518b345ceccd51b51072eb5ee|sql/mysql/rehab-unified-registration-a-v1.sql|统一注册规则A版本账本及待激活管理员（历史默认LEGACY，无自动授予）
+046|8f758632637a2f1c25b19a2dbc13b8a32c9aad7c0135455cfab1997f44dda7ff|sql/mysql/rehab-saas-staff-management-audit-v1.sql|机构员工岗位与停用脱敏审计（不自动授权）
+047|91d29f4121c243588c676e2850e6a933b9589c559bcff5bc616c62a3c2ffad58|sql/mysql/rehab-patient-create-request-v1.sql|患者建档意图幂等账本（不变更既有患者归属）
+048|b09bf46729a3b3120980f71bc537e7a4af850ec09e1890f38c2ccbf776285c2c|sql/mysql/rehab-health-intake-v1.sql|健康档案日期版本与评估时点快照（不变更已有资料）
+049|ee9b08cc725dbc707b3e2d9e52273849d29bde70b75d5265334a171ea9f1c848|sql/mysql/rehab-clinic-session-v1.sql|院内训练标识、患者反馈与请求去重（保留旧打卡）

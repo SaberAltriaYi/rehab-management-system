@@ -7,6 +7,7 @@ export type AssessmentTypeCode =
   | 'ybt'
   | 'opencap'
   | 'observation_only'
+  | 'adolescent_scoliosis'
   | 'comprehensive_assessment'
 
 export interface AssessmentTypeOption {
@@ -69,6 +70,12 @@ export const ASSESSMENT_TYPE_OPTIONS: AssessmentTypeOption[] = [
     value: 'comprehensive_assessment',
     label: '综合评估',
     description: '组合多种评估模块并形成综合结论',
+    enabled: true
+  },
+  {
+    value: 'adolescent_scoliosis',
+    label: '青少年脊柱侧弯专项评估',
+    description: '生长发育、分节段观察、ATR、影像弯段与人工复评对照',
     enabled: true
   }
 ]

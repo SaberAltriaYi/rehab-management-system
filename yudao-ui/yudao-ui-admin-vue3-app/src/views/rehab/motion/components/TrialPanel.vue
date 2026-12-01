@@ -194,6 +194,7 @@ const fromOpencap = () => {
       opencapTrialName: t.file_stem || t.name,
       _suggested: !!g.testCode
     })
+    existing.add(t.trial_id)
     added++
   }
   message.info(added ? `已生成 ${added} 行，请逐行确认测试项目与侧别` : '没有新的 OpenCap Trial')
@@ -224,6 +225,7 @@ const fromFiles = () => {
       opencapTrialName: name,
       _suggested: !!g.testCode
     })
+    existing.add(name)
     added++
   }
   message.info(added ? `已生成 ${added} 行，请逐行确认测试项目与侧别` : '没有新的 Trial（静态/标定 Trial 已忽略）')

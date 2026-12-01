@@ -1,0 +1,12 @@
+{
+  "id": "/owner/console",
+  "name": "Owner 机构管理台",
+  "short_name": "Owner 机构管理台",
+  "start_url": "/owner/console",
+  "scope": "/owner/",
+  "display": "standalone",
+  "lang": "zh-CN",
+  "theme_color": "#173f37",
+  "background_color": "#f4f6f3",
+  "icons": [{"src":"/owner/console/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]
+}

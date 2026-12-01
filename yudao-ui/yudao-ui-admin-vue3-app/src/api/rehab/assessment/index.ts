@@ -86,6 +86,27 @@ export const getRehabSfmaBookProtocol = async () => {
   return await request.get({ url: '/rehab/assessment/sfma/protocol' })
 }
 
+export interface SfmaTransferFinding {
+  id: string
+  movement: string
+  side: string
+  classification: string
+  observation: string
+}
+
+export interface SfmaTransferOptions {
+  sourceAssessmentId: number
+  sourceDate: string
+  sourceVersion: string
+  findings: SfmaTransferFinding[]
+}
+
+export const getSfmaTransferOptions = (id: number) =>
+  request.get<SfmaTransferOptions>({ url: '/rehab/assessment/sfma/transfer-options', params: { id } })
+
+export const transferSfmaToNasm = (data: { sourceAssessmentId: number; sourceVersion: string; findingIds: string[] }) =>
+  request.post<{ id: number; assessmentNo: string }>({ url: '/rehab/assessment/sfma/transfer-to-nasm', data })
+
 export const getRehabAssessmentAttachments = async (assessmentId: number) => {
   return await request.get({ url: '/rehab/assessment/attachments', params: { assessmentId } })
 }

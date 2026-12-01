@@ -72,7 +72,7 @@ public class MotionPdfRenderer {
             PDDocumentInformation info = document.getDocumentInformation();
             info.setTitle(StrUtil.toString(content.get("title")));
             info.setCreator("rehab motion assessment");
-            write(document, font.font, lines);
+            cn.iocoder.yudao.module.rehab.service.report.RehabReportTableLayout.motionPdf(document,font.font,content);
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             document.save(bos);
             return bos.toByteArray();

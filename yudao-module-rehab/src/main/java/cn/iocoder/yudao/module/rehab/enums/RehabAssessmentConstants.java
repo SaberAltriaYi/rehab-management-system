@@ -19,6 +19,7 @@ public interface RehabAssessmentConstants {
     String TYPE_YBT = "ybt";
     String TYPE_OPENCAP = "opencap";
     String TYPE_OBSERVATION_ONLY = "observation_only";
+    String TYPE_ADOLESCENT_SCOLIOSIS = "adolescent_scoliosis";
     String TYPE_COMPREHENSIVE_ASSESSMENT = "comprehensive_assessment";
 
     List<String> ASSESSMENT_TYPES_V2 = Arrays.asList(
@@ -30,6 +31,7 @@ public interface RehabAssessmentConstants {
             TYPE_YBT,
             TYPE_OPENCAP,
             TYPE_OBSERVATION_ONLY,
+            TYPE_ADOLESCENT_SCOLIOSIS,
             TYPE_COMPREHENSIVE_ASSESSMENT
     );
 
@@ -80,6 +82,7 @@ public interface RehabAssessmentConstants {
     String MODULE_YBT = "ybt";
     String MODULE_OPENCAP = "opencap";
     String MODULE_OBSERVATION = "observation";
+    String MODULE_SCOLIOSIS = "scoliosis";
     String MODULE_OUTCOME_SCALE = "outcome_scale";
     String MODULE_COMPREHENSIVE = "comprehensive";
 
@@ -92,6 +95,7 @@ public interface RehabAssessmentConstants {
             MODULE_YBT,
             MODULE_OPENCAP,
             MODULE_OBSERVATION,
+            MODULE_SCOLIOSIS,
             MODULE_OUTCOME_SCALE,
             MODULE_COMPREHENSIVE
     );
@@ -126,6 +130,7 @@ public interface RehabAssessmentConstants {
         mapping.put(TYPE_YBT, MODULE_YBT);
         mapping.put(TYPE_OPENCAP, MODULE_OPENCAP);
         mapping.put(TYPE_OBSERVATION_ONLY, MODULE_OBSERVATION);
+        mapping.put(TYPE_ADOLESCENT_SCOLIOSIS, MODULE_SCOLIOSIS);
         mapping.put(TYPE_COMPREHENSIVE_ASSESSMENT, MODULE_COMPREHENSIVE);
         return Collections.unmodifiableMap(mapping);
     }

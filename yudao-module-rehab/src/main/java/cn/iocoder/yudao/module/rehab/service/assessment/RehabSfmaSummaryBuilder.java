@@ -235,6 +235,15 @@ public class RehabSfmaSummaryBuilder {
             if (workflow == null) {
                 continue;
             }
+            if (Boolean.TRUE.equals(workflow.get("review_required"))) {
+                for (String legacyKey : mapping.getValue()) {
+                    Map<String, Object> pending = new LinkedHashMap<>();
+                    pending.put("status", "not_started");
+                    pending.put("clinician_note", "上游结果改变，原分解观察保留在原书路径，待复核");
+                    legacyBreakouts.put(legacyKey, pending);
+                }
+                continue;
+            }
             String status = toStringValue(workflow.get("status"));
             List<String> findings = new ArrayList<>();
             boolean painPresent = false;
@@ -895,6 +904,15 @@ public class RehabSfmaSummaryBuilder {
             for (Map.Entry<String, Object> entry : workflows.entrySet()) {
                 Map<String, Object> workflow = castToMap(entry.getValue());
                 if (workflow == null) {
+                    continue;
+                }
+                if (Boolean.TRUE.equals(workflow.get("review_required"))) {
+                    Map<String, Object> pending = new LinkedHashMap<>();
+                    pending.put("workflow_code", entry.getKey());
+                    pending.put("workflow_name_zh", workflow.get("workflow_name_zh"));
+                    pending.put("status", "review_required");
+                    pending.put("recorded_step_count", 0);
+                    workflowTable.add(pending);
                     continue;
                 }
                 String status = toStringValue(workflow.get("status"));
@@ -6690,10 +6708,10 @@ public class RehabSfmaSummaryBuilder {
             if (StrUtil.isBlank(text)) {
                 return new LinkedHashMap<>();
             }
-            Map<String, Object> parsed = JsonUtils.parseObject(text, new TypeReference<Map<String, Object>>() {});
+            Map<String, Object> parsed = RehabAssessmentJson.read(text, new TypeReference<Map<String, Object>>() {});
             return parsed == null ? new LinkedHashMap<>() : new LinkedHashMap<>(parsed);
         }
-        Map<String, Object> parsed = JsonUtils.parseObject(JsonUtils.toJsonString(rawDataJson),
+        Map<String, Object> parsed = RehabAssessmentJson.read(JsonUtils.toJsonString(rawDataJson),
                 new TypeReference<Map<String, Object>>() {});
         return parsed == null ? new LinkedHashMap<>() : new LinkedHashMap<>(parsed);
     }

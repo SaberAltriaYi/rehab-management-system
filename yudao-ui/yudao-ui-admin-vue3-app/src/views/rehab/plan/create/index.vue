@@ -9,12 +9,12 @@
       <el-row :gutter="12">
         <el-col :span="8">
           <el-form-item label="患者ID" prop="patientId">
-            <el-input-number v-model="formData.patientId" :min="1" controls-position="right" class="!w-full" />
+            <el-input-number v-model="formData.patientId" :min="1" controls-position="right" class="!w-full" @change="changePatient" />
           </el-form-item>
         </el-col>
         <el-col :span="8">
           <el-form-item label="Episode" prop="episodeId">
-            <el-select v-model="formData.episodeId" filterable clearable class="!w-full" placeholder="选择 episode">
+            <el-select v-model="formData.episodeId" filterable clearable class="!w-full" placeholder="选择疗程" @change="changeEpisode">
               <el-option
                 v-for="item in episodeOptions"
                 :key="item.id"
@@ -149,10 +149,11 @@
         </el-col>
       </el-row>
 
+      <el-alert v-if="contextIssue" type="warning" :closable="false" class="mb-12px" :title="contextIssue" />
       <el-alert type="info" :closable="false" class="mb-12px" title="任务可在保存后于“计划详情”页面维护。" />
 
       <el-form-item>
-        <el-button type="primary" :loading="submitLoading" @click="submitForm">保存</el-button>
+        <el-button type="primary" :loading="submitLoading" :disabled="contextLoading || !!contextIssue" @click="submitForm">保存</el-button>
         <el-button @click="goBack">取消</el-button>
       </el-form-item>
     </el-form>
@@ -163,8 +164,9 @@
 import dayjs from 'dayjs'
 import * as UserApi from '@/api/system/user'
 import { createRehabPlan } from '@/api/rehab/plan'
-import { getRehabEpisodePage } from '@/api/rehab/episode'
-import { getRehabAssessmentPage } from '@/api/rehab/assessment'
+import { getRehabEpisode, getRehabEpisodePage } from '@/api/rehab/episode'
+import { getRehabAssessment, getRehabAssessmentPage } from '@/api/rehab/assessment'
+import { resolvePlanContext, validContextId } from '@/utils/rehabPlanContext'
 
 defineOptions({ name: 'RehabPlanCreate' })
 
@@ -174,6 +176,9 @@ const { push } = useRouter()
 
 const loading = ref(false)
 const submitLoading = ref(false)
+const contextLoading = ref(false)
+const contextIssue = ref('')
+let contextVersion = 0
 const formRef = ref()
 
 const therapistOptions = ref<UserApi.UserVO[]>([])
@@ -214,53 +219,48 @@ const loadTherapists = async () => {
   therapistOptions.value = await UserApi.getSimpleUserList()
 }
 
-const loadEpisodes = async () => {
-  if (!formData.patientId) {
-    episodeOptions.value = []
-    return
-  }
-  const data = await getRehabEpisodePage({ pageNo: 1, pageSize: 50, patientId: formData.patientId })
-  episodeOptions.value = data.list || []
-  const active = episodeOptions.value.find((item: any) => item.status === 'active')
-  if (!formData.episodeId && active) {
-    formData.episodeId = active.id
+const refreshContext = async () => {
+  const version = ++contextVersion
+  const requested = { patientId: formData.patientId, episodeId: formData.episodeId, sourceAssessmentId: formData.sourceAssessmentId }
+  contextLoading.value = true
+  contextIssue.value = ''
+  episodeOptions.value = []
+  assessmentOptions.value = []
+  try {
+    const result = await resolvePlanContext(requested, {
+      episodes: async patientId => (await getRehabEpisodePage({ pageNo: 1, pageSize: 50, patientId })).list || [],
+      episode: getRehabEpisode,
+      assessments: async (patientId, episodeId) => (await getRehabAssessmentPage({ pageNo: 1, pageSize: 50, patientId, episodeId })).list || [],
+      assessment: async id => (await getRehabAssessment(id)).assessment
+    })
+    if (version !== contextVersion) return
+    episodeOptions.value = result.episodes.map(row => ({ ...row, id: Number(row.id) }))
+    assessmentOptions.value = result.assessments.map(row => ({ ...row, id: Number(row.id) }))
+    formData.episodeId = result.episodeId
+    formData.sourceAssessmentId = result.sourceAssessmentId
+    contextIssue.value = result.issue
+  } catch {
+    if (version !== contextVersion) return
+    contextIssue.value = '未能核对患者、疗程和来源评估，请重新选择或返回原评估。'
+  } finally {
+    if (version === contextVersion) contextLoading.value = false
   }
 }
 
-const loadAssessments = async () => {
-  if (!formData.patientId) {
-    assessmentOptions.value = []
-    return
-  }
-  const data = await getRehabAssessmentPage({
-    pageNo: 1,
-    pageSize: 50,
-    patientId: formData.patientId,
-    episodeId: formData.episodeId,
-    status: undefined
-  })
-  assessmentOptions.value = data.list || []
+const changePatient = () => {
+  formData.episodeId = undefined
+  formData.sourceAssessmentId = undefined
+  return refreshContext()
 }
-
-watch(
-  () => formData.patientId,
-  async () => {
-    formData.episodeId = undefined
-    formData.sourceAssessmentId = undefined
-    await Promise.all([loadEpisodes(), loadAssessments()])
-  }
-)
-
-watch(
-  () => formData.episodeId,
-  () => {
-    formData.sourceAssessmentId = undefined
-    loadAssessments()
-  }
-)
+const changeEpisode = () => {
+  formData.sourceAssessmentId = undefined
+  return refreshContext()
+}
 
 const submitForm = async () => {
+  if (submitLoading.value || contextLoading.value || contextIssue.value) return
   await formRef.value.validate()
+  if (submitLoading.value || contextLoading.value || contextIssue.value) return
   submitLoading.value = true
   try {
     const resp = await createRehabPlan({ ...formData })
@@ -282,14 +282,10 @@ const goBack = () => {
 onMounted(async () => {
   loading.value = true
   try {
-    const queryPatientId = Number(route.query.patientId)
-    const queryEpisodeId = Number(route.query.episodeId)
-    const queryAssessmentId = Number(route.query.sourceAssessmentId)
-    if (queryPatientId) formData.patientId = queryPatientId
-    if (queryEpisodeId) formData.episodeId = queryEpisodeId
-    if (queryAssessmentId) formData.sourceAssessmentId = queryAssessmentId
-
-    await Promise.all([loadTherapists(), loadEpisodes(), loadAssessments()])
+    formData.patientId = validContextId(route.query.patientId)
+    formData.episodeId = validContextId(route.query.episodeId)
+    formData.sourceAssessmentId = validContextId(route.query.sourceAssessmentId)
+    await Promise.all([loadTherapists(), refreshContext()])
   } finally {
     loading.value = false
   }

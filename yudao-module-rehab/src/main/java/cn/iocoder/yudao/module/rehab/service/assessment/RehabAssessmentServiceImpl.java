@@ -21,6 +21,7 @@ import cn.iocoder.yudao.module.rehab.dal.mysql.report.RehabReportMapper;
 import cn.iocoder.yudao.module.rehab.enums.RehabAssessmentConstants;
 import cn.iocoder.yudao.module.rehab.enums.RehabOperationTypeConstants;
 import cn.iocoder.yudao.module.rehab.service.RehabDataPermissionService;
+import cn.iocoder.yudao.module.rehab.service.RehabClinicalSources;
 import cn.iocoder.yudao.module.rehab.service.log.RehabAuditLogService;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
@@ -50,6 +51,8 @@ import static cn.iocoder.yudao.module.rehab.enums.ErrorCodeConstants.*;
 @Validated
 @Slf4j
 public class RehabAssessmentServiceImpl implements RehabAssessmentService {
+    @Resource
+    private RehabClinicalSources clinicalSources;
 
     private static final DateTimeFormatter ASSESSMENT_NO_DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMdd");
     private static final long MAX_ATTACHMENT_SIZE_BYTES = 16L * 1024L * 1024L;
@@ -89,13 +92,21 @@ public class RehabAssessmentServiceImpl implements RehabAssessmentService {
     private RehabSfmaSummaryBuilder sfmaSummaryBuilder;
     @Resource
     private RehabSfmaBookProtocol sfmaBookProtocol;
+    @Resource
+    private cn.iocoder.yudao.module.rehab.service.patient.RehabHealthIntakeService healthIntakeService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public RehabAssessmentCreateRespVO createAssessment(RehabAssessmentCreateReqVO reqVO, Long operatorUserId) {
+        return createAssessmentInternal(reqVO, operatorUserId, null);
+    }
+
+    private RehabAssessmentCreateRespVO createAssessmentInternal(RehabAssessmentCreateReqVO reqVO, Long operatorUserId,
+                                                                 Map<String, Object> trustedTransfer) {
         RehabPatientDO patient = validatePatientExists(reqVO.getPatientId());
         validatePatientReadable(patient.getId(), operatorUserId);
-        RehabEpisodeDO episode = validateEpisodeExists(reqVO.getEpisodeId());
+        patient = clinicalSources.patient(patient.getId());
+        RehabEpisodeDO episode = clinicalSources.episode(reqVO.getEpisodeId());
         validateEpisodeBelongsToPatient(episode, patient.getId());
 
         RehabAssessmentRecordDO assessment = BeanUtils.toBean(reqVO, RehabAssessmentRecordDO.class);
@@ -128,11 +139,12 @@ public class RehabAssessmentServiceImpl implements RehabAssessmentService {
         assessmentRecordMapper.insert(assessment);
         String assessmentNo = generateAssessmentNo(assessment.getId());
         assessmentRecordMapper.updateById(new RehabAssessmentRecordDO().setId(assessment.getId()).setAssessmentNo(assessmentNo));
+        if (healthIntakeService != null) healthIntakeService.capture(assessment.getId(), patient, assessment.getAssessmentDate());
 
         if (CollUtil.isNotEmpty(reqVO.getModuleDataList())) {
             for (RehabAssessmentModuleDataItemVO module : reqVO.getModuleDataList()) {
                 upsertModuleData(assessment.getId(), module.getModuleType(), module.getModuleStatus(), module.getDataJson(),
-                        module.getSourceType(), module.getVersion(), module.getNote());
+                        module.getSourceType(), module.getVersion(), module.getNote(), trustedTransfer);
             }
         }
         ensurePrimaryModuleData(assessment.getId(), assessment.getAssessmentType());
@@ -148,11 +160,76 @@ public class RehabAssessmentServiceImpl implements RehabAssessmentService {
         return respVO;
     }
 
+    private RehabAssessmentModuleDataDO requireSfmaSource(RehabAssessmentRecordDO assessment,
+                                                         RehabAssessmentModuleDataDO module) {
+        if (!RehabAssessmentConstants.TYPE_SFMA.equals(assessment.getAssessmentType()) ||
+                module == null || StrUtil.isBlank(module.getDataJson())) {
+            throw exception(ASSESSMENT_SFMA_PROTOCOL_INVALID, "请先保存独立SFMA记录");
+        }
+        return module;
+    }
+
+    @Override
+    public Map<String, Object> getSfmaTransferOptions(Long id, Long operatorUserId) {
+        RehabAssessmentRecordDO source = validateAssessmentExists(id);
+        validatePatientReadable(source.getPatientId(), operatorUserId);
+        RehabAssessmentModuleDataDO module = requireSfmaSource(source,
+                moduleDataMapper.selectByAssessmentIdAndModuleType(id, RehabAssessmentConstants.MODULE_SFMA));
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("sourceAssessmentId", id);
+        response.put("sourceDate", String.valueOf(source.getAssessmentDate()));
+        response.put("sourceVersion", RehabSfmaTransfer.version(source, module));
+        response.put("findings", new ArrayList<>(RehabSfmaTransfer.findings(module.getDataJson()).values()));
+        return response;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public RehabAssessmentCreateRespVO transferSfmaToNasm(RehabSfmaTransferReqVO reqVO, Long operatorUserId) {
+        // Authorize, lock patient, then source. A retry never mutates either record.
+        RehabAssessmentRecordDO source = lockEditableSource(reqVO.getSourceAssessmentId(), operatorUserId);
+        RehabAssessmentModuleDataDO module = requireSfmaSource(source,
+                clinicalSources.module(source.getId(), RehabAssessmentConstants.MODULE_SFMA));
+        if (reqVO.getFindingIds() == null || reqVO.getFindingIds().isEmpty() ||
+                new HashSet<>(reqVO.getFindingIds()).size() != reqVO.getFindingIds().size()) {
+            throw exception(ASSESSMENT_SFMA_PROTOCOL_INVALID, "请选择不重复的发现");
+        }
+        String key = RehabSfmaTransfer.key(source.getId(), reqVO.getSourceVersion(), reqVO.getFindingIds());
+        // Current read under the same patient lock serializes concurrent retries.
+        for (RehabAssessmentRecordDO target : clinicalSources.nasmAssessments(source.getPatientId(), source.getEpisodeId())) {
+            RehabAssessmentModuleDataDO existing = clinicalSources.module(target.getId(), RehabAssessmentConstants.MODULE_NASM);
+            if (existing != null && key.equals(RehabSfmaTransfer.reference(existing.getDataJson()).get("transfer_key"))) {
+                RehabAssessmentCreateRespVO response = new RehabAssessmentCreateRespVO();
+                response.setId(target.getId());
+                response.setAssessmentNo(target.getAssessmentNo());
+                return response;
+            }
+        }
+        Map<String, Object> snapshot;
+        try {
+            snapshot = RehabSfmaTransfer.snapshot(source, module, reqVO.getSourceVersion(), reqVO.getFindingIds());
+        } catch (IllegalArgumentException ex) {
+            throw exception(ASSESSMENT_SFMA_PROTOCOL_INVALID, ex.getMessage());
+        }
+        RehabAssessmentCreateReqVO target = new RehabAssessmentCreateReqVO();
+        target.setPatientId(source.getPatientId());
+        target.setEpisodeId(source.getEpisodeId());
+        target.setAssessmentType(RehabAssessmentConstants.TYPE_NASM_CES);
+        target.setAssessmentDate(LocalDate.now());
+        target.setStatus(RehabAssessmentConstants.STATUS_DRAFT);
+        target.setSourceSummary("引用已保存SFMA观察；须由治疗师独立复核");
+        RehabAssessmentModuleDataItemVO item = new RehabAssessmentModuleDataItemVO();
+        item.setModuleType(RehabAssessmentConstants.MODULE_NASM);
+        item.setModuleStatus(RehabAssessmentConstants.MODULE_STATUS_PARTIAL);
+        item.setDataJson(new LinkedHashMap<String, Object>());
+        target.setModuleDataList(Collections.singletonList(item));
+        return createAssessmentInternal(target, operatorUserId, snapshot);
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateAssessment(RehabAssessmentUpdateReqVO reqVO, Long operatorUserId) {
-        RehabAssessmentRecordDO oldAssessment = validateAssessmentExists(reqVO.getId());
-        validatePatientReadable(oldAssessment.getPatientId(), operatorUserId);
+        RehabAssessmentRecordDO oldAssessment = lockEditableSource(reqVO.getId(), operatorUserId);
         ensureAssessmentEditable(oldAssessment);
         // Ordinary edits must never move historical assessments between people.
         // Attachments, reports and plans already refer to the original identity.
@@ -160,7 +237,16 @@ public class RehabAssessmentServiceImpl implements RehabAssessmentService {
             throw exception(ASSESSMENT_OWNER_CHANGE_FORBIDDEN);
         }
 
-        RehabEpisodeDO episode = validateEpisodeExists(reqVO.getEpisodeId());
+        if (RehabAssessmentConstants.TYPE_NASM_CES.equals(oldAssessment.getAssessmentType())) {
+            RehabAssessmentModuleDataDO existing = clinicalSources.module(oldAssessment.getId(), RehabAssessmentConstants.MODULE_NASM);
+            if (existing != null && !RehabSfmaTransfer.reference(existing.getDataJson()).isEmpty() &&
+                    (!Objects.equals(oldAssessment.getEpisodeId(), reqVO.getEpisodeId()) ||
+                     (StrUtil.isNotBlank(reqVO.getAssessmentType()) &&
+                      !Objects.equals(oldAssessment.getAssessmentType(), reqVO.getAssessmentType())))) {
+                throw exception(ASSESSMENT_SFMA_PROTOCOL_INVALID, "已引用SFMA的NASM记录不可改换疗程或类型");
+            }
+        }
+        RehabEpisodeDO episode = clinicalSources.episode(reqVO.getEpisodeId());
         validateEpisodeBelongsToPatient(episode, reqVO.getPatientId());
 
         RehabAssessmentRecordDO updateObj = BeanUtils.toBean(reqVO, RehabAssessmentRecordDO.class);
@@ -192,9 +278,8 @@ public class RehabAssessmentServiceImpl implements RehabAssessmentService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteAssessment(Long id, Long operatorUserId) {
-        RehabAssessmentRecordDO assessment = validateAssessmentExists(id);
-        validatePatientReadable(assessment.getPatientId(), operatorUserId);
-        if (CollUtil.isNotEmpty(reportMapper.selectListByAssessmentId(id))) {
+        RehabAssessmentRecordDO assessment = lockEditableSource(id, operatorUserId);
+        if (clinicalSources.hasAssessmentReports(id)) {
             throw exception(ASSESSMENT_CAN_NOT_DELETE);
         }
         assessmentRecordMapper.deleteById(id);
@@ -208,8 +293,7 @@ public class RehabAssessmentServiceImpl implements RehabAssessmentService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void archiveAssessment(RehabAssessmentArchiveReqVO reqVO, Long operatorUserId) {
-        RehabAssessmentRecordDO oldAssessment = validateAssessmentExists(reqVO.getId());
-        validatePatientReadable(oldAssessment.getPatientId(), operatorUserId);
+        RehabAssessmentRecordDO oldAssessment = lockEditableSource(reqVO.getId(), operatorUserId);
 
         RehabAssessmentRecordDO updateObj = new RehabAssessmentRecordDO().setId(reqVO.getId())
                 .setStatus(RehabAssessmentConstants.STATUS_ARCHIVED);
@@ -277,11 +361,10 @@ public class RehabAssessmentServiceImpl implements RehabAssessmentService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public RehabAssessmentModuleDataRespVO saveModuleData(RehabAssessmentModuleDataSaveReqVO reqVO, Long operatorUserId) {
-        RehabAssessmentRecordDO assessment = validateAssessmentExists(reqVO.getAssessmentId());
-        validatePatientReadable(assessment.getPatientId(), operatorUserId);
+        RehabAssessmentRecordDO assessment = lockEditableSource(reqVO.getAssessmentId(), operatorUserId);
         ensureAssessmentEditable(assessment);
 
-        RehabAssessmentModuleDataDO oldData = moduleDataMapper.selectByAssessmentIdAndModuleType(reqVO.getAssessmentId(), reqVO.getModuleType());
+        RehabAssessmentModuleDataDO oldData = clinicalSources.module(reqVO.getAssessmentId(), reqVO.getModuleType());
         RehabAssessmentModuleDataDO saved = upsertModuleData(reqVO.getAssessmentId(), reqVO.getModuleType(), reqVO.getModuleStatus(),
                 reqVO.getDataJson(), reqVO.getSourceType(), reqVO.getVersion(), reqVO.getNote());
         // A caller performing a recoverable segment save can explicitly keep
@@ -312,8 +395,7 @@ public class RehabAssessmentServiceImpl implements RehabAssessmentService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public RehabAssessmentAttachmentRespVO uploadAttachment(Long assessmentId, String moduleType, MultipartFile file, Long operatorUserId) {
-        RehabAssessmentRecordDO assessment = validateAssessmentExists(assessmentId);
-        validatePatientReadable(assessment.getPatientId(), operatorUserId);
+        RehabAssessmentRecordDO assessment = lockEditableSource(assessmentId, operatorUserId);
         ensureAssessmentEditable(assessment);
 
         if (StrUtil.isBlank(moduleType) || !RehabAssessmentConstants.MODULE_TYPES.contains(moduleType)) {
@@ -418,6 +500,15 @@ public class RehabAssessmentServiceImpl implements RehabAssessmentService {
         }).collect(Collectors.toList());
     }
 
+    private RehabAssessmentRecordDO lockEditableSource(Long id, Long operatorUserId) {
+        RehabAssessmentRecordDO before = validateAssessmentExists(id);
+        validatePatientReadable(before.getPatientId(), operatorUserId);
+        clinicalSources.patient(before.getPatientId());
+        RehabAssessmentRecordDO current = clinicalSources.assessment(id);
+        if (!ObjUtil.equals(before.getPatientId(), current.getPatientId())) throw exception(ASSESSMENT_OWNER_CHANGE_FORBIDDEN);
+        return current;
+    }
+
     private RehabAssessmentRecordDO validateAssessmentExists(Long id) {
         RehabAssessmentRecordDO assessment = assessmentRecordMapper.selectById(id);
         if (assessment == null) {
@@ -468,7 +559,7 @@ public class RehabAssessmentServiceImpl implements RehabAssessmentService {
 
     private void ensurePrimaryModuleData(Long assessmentId, String assessmentType) {
         validateAssessmentType(assessmentType);
-        List<RehabAssessmentModuleDataDO> modules = moduleDataMapper.selectListByAssessmentId(assessmentId);
+        List<RehabAssessmentModuleDataDO> modules = clinicalSources.modules(assessmentId);
         if (CollUtil.isNotEmpty(modules)) {
             return;
         }
@@ -500,10 +591,49 @@ public class RehabAssessmentServiceImpl implements RehabAssessmentService {
 
     private RehabAssessmentModuleDataDO upsertModuleData(Long assessmentId, String moduleType, String moduleStatus,
                                                          Object dataJson, String sourceType, String version, String note) {
+        return upsertModuleData(assessmentId, moduleType, moduleStatus, dataJson, sourceType, version, note, null);
+    }
+
+    private RehabAssessmentModuleDataDO upsertModuleData(Long assessmentId, String moduleType, String moduleStatus,
+                                                         Object dataJson, String sourceType, String version, String note,
+                                                         Map<String, Object> trustedTransfer) {
         if (StrUtil.isBlank(moduleType) || !RehabAssessmentConstants.MODULE_TYPES.contains(moduleType)) {
             throw exception(ASSESSMENT_MODULE_TYPE_INVALID);
         }
-        RehabAssessmentModuleDataDO oldData = moduleDataMapper.selectByAssessmentIdAndModuleType(assessmentId, moduleType);
+        RehabAssessmentModuleDataDO oldData = clinicalSources.module(assessmentId, moduleType);
+        if (RehabAssessmentConstants.MODULE_SFMA.equals(moduleType) &&
+                RehabAssessmentConstants.MODULE_STATUS_COMPLETED.equals(StrUtil.blankToDefault(moduleStatus, RehabAssessmentConstants.MODULE_STATUS_COMPLETED)) &&
+                RehabSfmaTransfer.hasPendingReview(dataJson)) {
+            throw exception(ASSESSMENT_SFMA_PROTOCOL_INVALID, "上游结果已改变，请先复核分解路径");
+        }
+        if (RehabAssessmentConstants.MODULE_NASM.equals(moduleType)) {
+            try {
+                dataJson = RehabSfmaTransfer.protectReference(dataJson, oldData == null ? null : oldData.getDataJson(), trustedTransfer);
+            } catch (IllegalArgumentException ex) {
+                throw exception(ASSESSMENT_SFMA_PROTOCOL_INVALID, ex.getMessage());
+            }
+        }
+        if (RehabAssessmentConstants.MODULE_SCOLIOSIS.equals(moduleType)) {
+            Map<String,Object> raw = ScoliosisPrognosisSnapshot.parse(dataJson);
+            boolean v2 = ScoliosisPrognosisSnapshot.v2(raw);
+            if (oldData != null && ScoliosisPrognosisSnapshot.isV2Json(oldData.getDataJson()) && !v2) {
+                throw new cn.iocoder.yudao.framework.common.exception.ServiceException(400,"不能将已升级的侧弯记录降级覆盖，请重新打开当前版本");
+            }
+            if (v2) {
+                RehabAssessmentRecordDO assessment = clinicalSources.assessment(assessmentId);
+                RehabPatientDO patient = clinicalSources.patient(assessment.getPatientId());
+                dataJson = ScoliosisPrognosisSnapshot.enrich(raw, assessment.getAssessmentDate(), patient.getBirthday(),
+                        assessmentId, assessment.getEpisodeId());
+                version = "scoliosis-v2";
+            } else if (raw.containsKey("prognosisContext") || raw.containsKey("prognosisResult")
+                    || (raw.get("curves") instanceof List && ((List<?>)raw.get("curves")).stream().anyMatch(
+                    c -> c instanceof Map && (((Map<?,?>)c).containsKey("prognosis") || ((Map<?,?>)c).containsKey("prognosisResult"))))) {
+                throw new cn.iocoder.yudao.framework.common.exception.ServiceException(400,"旧版侧弯记录不接受预后计算字段");
+            }
+            if (RehabAssessmentConstants.MODULE_STATUS_COMPLETED.equals(StrUtil.blankToDefault(moduleStatus, RehabAssessmentConstants.MODULE_STATUS_COMPLETED))) {
+                RehabScoliosisRecord.validate(dataJson);
+            }
+        }
 
         RehabAssessmentModuleDataDO data = oldData == null ? new RehabAssessmentModuleDataDO() : oldData;
         data.setAssessmentId(assessmentId);
@@ -520,7 +650,7 @@ public class RehabAssessmentServiceImpl implements RehabAssessmentService {
             data.clean();
             moduleDataMapper.updateById(data);
         }
-        return moduleDataMapper.selectByAssessmentIdAndModuleType(assessmentId, moduleType);
+        return clinicalSources.module(assessmentId, moduleType);
     }
 
     private String buildAndSerializeModuleData(String moduleType, Object dataJson) {
@@ -528,12 +658,11 @@ public class RehabAssessmentServiceImpl implements RehabAssessmentService {
             try {
                 return serializeJson(staticAssessmentSummaryBuilder.enrichWithSummary(dataJson));
             } catch (Exception ex) {
-                log.warn("[assessment][static_summary] failed, fallback with conservative summary. reason={}", ex.getMessage(), ex);
+                log.warn("[assessment][static_summary] SUMMARY_BUILD_FAILED; conservative fallback");
                 try {
-                    return serializeJson(staticAssessmentSummaryBuilder.enrichWithFallback(dataJson, ex.getMessage()));
+                    return serializeJson(staticAssessmentSummaryBuilder.enrichWithFallback(dataJson, "自动摘要未完成，请人工复核"));
                 } catch (Exception fallbackEx) {
-                    log.error("[assessment][static_summary] fallback failed, save raw payload instead. reason={}",
-                            fallbackEx.getMessage(), fallbackEx);
+                    log.error("[assessment][static_summary] SUMMARY_FALLBACK_FAILED; preserving raw payload");
                     return serializeJson(dataJson);
                 }
             }
@@ -542,12 +671,11 @@ public class RehabAssessmentServiceImpl implements RehabAssessmentService {
             try {
                 return serializeJson(nasmCesSummaryBuilder.enrichWithSummary(dataJson));
             } catch (Exception ex) {
-                log.warn("[assessment][nasm_ces_summary] failed, fallback with conservative summary. reason={}", ex.getMessage(), ex);
+                log.warn("[assessment][nasm_ces_summary] SUMMARY_BUILD_FAILED; conservative fallback");
                 try {
-                    return serializeJson(nasmCesSummaryBuilder.enrichWithFallback(dataJson, ex.getMessage()));
+                    return serializeJson(nasmCesSummaryBuilder.enrichWithFallback(dataJson, "自动摘要未完成，请人工复核"));
                 } catch (Exception fallbackEx) {
-                    log.error("[assessment][nasm_ces_summary] fallback failed, save raw payload instead. reason={}",
-                            fallbackEx.getMessage(), fallbackEx);
+                    log.error("[assessment][nasm_ces_summary] SUMMARY_FALLBACK_FAILED; preserving raw payload");
                     return serializeJson(dataJson);
                 }
             }
@@ -563,12 +691,11 @@ public class RehabAssessmentServiceImpl implements RehabAssessmentService {
             try {
                 return serializeJson(sfmaSummaryBuilder.enrichWithSummary(dataJson));
             } catch (Exception ex) {
-                log.warn("[assessment][sfma_summary] failed, fallback with conservative summary. reason={}", ex.getMessage(), ex);
+                log.warn("[assessment][sfma_summary] SUMMARY_BUILD_FAILED; conservative fallback");
                 try {
-                    return serializeJson(sfmaSummaryBuilder.enrichWithFallback(dataJson, ex.getMessage()));
+                    return serializeJson(sfmaSummaryBuilder.enrichWithFallback(dataJson, "自动摘要未完成，请人工复核"));
                 } catch (Exception fallbackEx) {
-                    log.error("[assessment][sfma_summary] fallback failed, save raw payload instead. reason={}",
-                            fallbackEx.getMessage(), fallbackEx);
+                    log.error("[assessment][sfma_summary] SUMMARY_FALLBACK_FAILED; preserving raw payload");
                     return serializeJson(dataJson);
                 }
             }
@@ -581,12 +708,12 @@ public class RehabAssessmentServiceImpl implements RehabAssessmentService {
     }
 
     private void refreshAssessmentDerivedStatus(Long assessmentId, boolean keepDraft) {
-        RehabAssessmentRecordDO assessment = assessmentRecordMapper.selectById(assessmentId);
+        RehabAssessmentRecordDO assessment = clinicalSources.assessment(assessmentId);
         if (assessment == null || ObjUtil.equals(assessment.getStatus(), RehabAssessmentConstants.STATUS_ARCHIVED)) {
             return;
         }
 
-        List<RehabAssessmentModuleDataDO> modules = moduleDataMapper.selectListByAssessmentId(assessmentId);
+        List<RehabAssessmentModuleDataDO> modules = clinicalSources.modules(assessmentId);
         String rawInputStatus;
         if (CollUtil.isEmpty(modules)) {
             rawInputStatus = RehabAssessmentConstants.RAW_INPUT_MISSING;

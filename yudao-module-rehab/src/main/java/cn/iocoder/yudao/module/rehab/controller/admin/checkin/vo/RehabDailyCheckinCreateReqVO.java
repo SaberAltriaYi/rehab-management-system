@@ -8,4 +8,7 @@ import lombok.EqualsAndHashCode;
 @Data
 @EqualsAndHashCode(callSuper = true)
 public class RehabDailyCheckinCreateReqVO extends RehabDailyCheckinBaseVO {
+    private String clinicSessionKey;
+    @javax.validation.constraints.Size(max=4000)
+    private String patientFeedback;
 }

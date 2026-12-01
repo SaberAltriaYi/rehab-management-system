@@ -1,4 +1,4 @@
-FROM eclipse-temurin:8u492-b09-jre-jammy@sha256:2dd44832214038e70ecda102295e1099012a2a665fe5c81167c3eb7782085fed
+FROM eclipse-temurin:17-jre-jammy@sha256:8993f1aed8b25fcea7a7047a7949c1866fa558fc6830d938c22c4f13b26be9d7
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl fonts-wqy-zenhei fonts-noto-cjk libreoffice-writer \

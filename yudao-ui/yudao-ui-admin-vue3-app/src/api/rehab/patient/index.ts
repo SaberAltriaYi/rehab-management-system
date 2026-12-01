@@ -3,6 +3,7 @@ import request from '@/config/axios'
 export interface RehabPatientVO {
   id: number
   patientNo: string
+  dataOrigin?: 'REAL' | 'SYNTHETIC' | 'SYNTHETIC_ARCHIVED'
   name: string
   gender?: number
   birthday?: string
@@ -20,6 +21,7 @@ export interface RehabPatientPageReqVO {
   pageNo: number
   pageSize: number
   keyword?: string
+  dataOrigin?: 'REAL' | 'SYNTHETIC' | 'SYNTHETIC_ARCHIVED'
   currentTherapistUserId?: number
   currentStage?: string
   crmBindStatus?: string
@@ -76,6 +78,8 @@ export interface RehabPatientCreateReqVO {
   initEpisode?: boolean
   episodeType?: string
   episodePrimaryGoal?: string
+  selfResponsible?: boolean
+  createRequestId?: string
 }
 
 export interface RehabPatientUpdateReqVO extends RehabPatientCreateReqVO {
@@ -150,8 +154,25 @@ export const getRehabPatientPage = async (params: RehabPatientPageReqVO) => {
   return await request.get({ url: '/rehab/patient/page', params })
 }
 
+export const getHealthIntake = async (patientId: number) =>
+  request.get({url:'/rehab/patient/health-intake/get',params:{patientId}})
+export const saveHealthIntake = async (data: Record<string,any>) =>
+  request.post({url:'/rehab/patient/health-intake/save',data})
+
 export const getRehabPatient = async (id: number) => {
   return await request.get<RehabPatientDetailVO>({ url: '/rehab/patient/get', params: { id } })
+}
+
+export interface RehabPatientDataGovernanceRequest {
+  patientId: number
+  confirmPatientNo: string
+  expectedDataOrigin: 'REAL' | 'SYNTHETIC' | 'SYNTHETIC_ARCHIVED'
+  operation: 'MARK_SYNTHETIC' | 'ARCHIVE_SYNTHETIC' | 'RESTORE_SYNTHETIC'
+  reason: string
+}
+
+export const changeRehabPatientDataOrigin = async (data: RehabPatientDataGovernanceRequest) => {
+  return await request.post<string>({ url: '/rehab/patient/data-governance', data })
 }
 
 export const createRehabPatient = async (data: RehabPatientCreateReqVO) => {
@@ -183,12 +204,29 @@ export const unbindRehabPatientCrm = async (data: { patientId: number; remark?: 
 }
 
 export const getRehabPatientCrmBinding = async (id: number) => {
-  return await request.get<RehabPatientCrmBindingVO>({ url: '/rehab/patient/crm-binding', params: { id } })
+  return await request.get<RehabPatientCrmBindingVO>({
+    url: '/rehab/patient/crm-binding',
+    params: { id }
+  })
 }
 
 export const getRehabPatientMemberBinding = async (id: number) => {
-  return await request.get<RehabPatientMemberBindingVO>({ url: '/rehab/patient/member-binding', params: { id } })
+  return await request.get<RehabPatientMemberBindingVO>({
+    url: '/rehab/patient/member-binding',
+    params: { id }
+  })
 }
+
+export interface RehabPatientAppInvitation {
+  invitationCode: string
+  instruction: string
+}
+// One-time secret: do not persist, log, cache or include in analytics.
+export const issueRehabPatientHomeInvitation = (patientId: number) =>
+  request.post<RehabPatientAppInvitation>({
+    url: '/rehab/patient/app-invitation',
+    data: { patientId, expiresMinutes: 30 }
+  })
 
 export const checkRehabPatientCrmConflict = async (data: {
   patientId?: number

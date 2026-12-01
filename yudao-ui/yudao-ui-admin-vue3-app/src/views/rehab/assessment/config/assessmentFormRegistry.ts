@@ -8,6 +8,8 @@ import FmsForm from '../components/forms/FmsForm.vue'
 import YbtForm from '../components/forms/YbtForm.vue'
 import OpenCapForm from '../components/forms/OpenCapForm.vue'
 import ObservationOnlyForm from '../components/forms/ObservationOnlyForm.vue'
+import ScoliosisForm from '../components/forms/ScoliosisForm.vue'
+import { newScoliosisRecord } from './scoliosisConfig'
 import ComprehensiveAssessmentForm from '../components/forms/ComprehensiveAssessmentForm.vue'
 import { buildDefaultStaticAssessmentFormData } from './staticAssessmentConfig'
 import { buildDefaultNasmCesFormData } from './nasmCesConfig'
@@ -128,6 +130,15 @@ const REGISTRY_LIST: AssessmentFormRegistryItem[] = [
     moduleType: 'comprehensive',
     enabled: true,
     description: '按本次需要组合多种评估模块并形成综合结论。'
+  },
+  {
+    typeCode: 'adolescent_scoliosis',
+    typeNameZh: '青少年脊柱侧弯专项评估',
+    formComponent: ScoliosisForm,
+    defaultValue: newScoliosisRecord(),
+    moduleType: 'scoliosis',
+    enabled: true,
+    description: '原始记录及人工核对，缺失影像可先保存草稿；不自动诊断、分级或开处方。'
   }
 ]
 

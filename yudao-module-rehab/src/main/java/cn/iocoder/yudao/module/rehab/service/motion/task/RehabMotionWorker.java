@@ -8,7 +8,9 @@ import cn.iocoder.yudao.module.rehab.dal.dataobject.motion.RehabMotionTaskDO;
 import cn.iocoder.yudao.module.rehab.dal.mysql.motion.RehabMotionAssessmentMapper;
 import cn.iocoder.yudao.module.rehab.dal.mysql.motion.RehabMotionTaskMapper;
 import cn.iocoder.yudao.module.rehab.service.motion.engine.MotionEngineException;
+import cn.iocoder.yudao.module.system.framework.maintenance.V6MaintenanceJobGate;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -47,6 +49,8 @@ public class RehabMotionWorker {
     private RehabMotionAssessmentMapper assessmentMapper;
     @Resource
     private RehabMotionPipelineSteps steps;
+    @Autowired(required=false)
+    private V6MaintenanceJobGate v6MaintenanceJobGate;
 
     @Scheduled(fixedDelayString = "${yudao.rehab.motion.worker-delay-ms:3000}",
             initialDelayString = "${yudao.rehab.motion.worker-initial-delay-ms:20000}")
@@ -54,6 +58,8 @@ public class RehabMotionWorker {
         if (!enabled) {
             return;
         }
+        if(v6MaintenanceJobGate!=null&&!v6MaintenanceJobGate.beginNormal())return;
+        try {
         final LocalDateTime now = LocalDateTime.now();
         List<RehabMotionTaskDO> due;
         try {
@@ -73,6 +79,9 @@ public class RehabMotionWorker {
             } catch (RuntimeException ex) {
                 log.error("[motion-worker] task={} unexpected {}", task.getId(), ex.getClass().getSimpleName(), ex);
             }
+        }
+        } finally {
+            if(v6MaintenanceJobGate!=null)v6MaintenanceJobGate.end();
         }
     }
 

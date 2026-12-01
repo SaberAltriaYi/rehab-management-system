@@ -3,6 +3,11 @@ package cn.iocoder.yudao.module.rehab.service.patient;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.crypto.digest.DigestUtil;
+import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
+import cn.iocoder.yudao.framework.common.enums.UserTypeEnum;
+import cn.iocoder.yudao.framework.security.core.LoginUser;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.idev.excel.FastExcelFactory;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
@@ -26,9 +31,11 @@ import cn.iocoder.yudao.module.rehab.dal.mysql.patient.RehabPatientMapper;
 import cn.iocoder.yudao.module.rehab.dal.mysql.report.RehabReportMapper;
 import cn.iocoder.yudao.module.rehab.enums.*;
 import cn.iocoder.yudao.module.rehab.service.RehabDataPermissionService;
+import cn.iocoder.yudao.module.rehab.service.RehabClinicalSources;
 import cn.iocoder.yudao.module.rehab.service.episode.RehabEpisodeService;
 import cn.iocoder.yudao.module.rehab.service.log.RehabAuditLogService;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
+import cn.iocoder.yudao.module.system.api.permission.PermissionApi;
 import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
@@ -56,6 +63,8 @@ import static cn.iocoder.yudao.module.rehab.enums.ErrorCodeConstants.*;
 @Validated
 @Slf4j
 public class RehabPatientServiceImpl implements RehabPatientService {
+    @Resource
+    private RehabClinicalSources clinicalSources;
 
     private static final DateTimeFormatter PATIENT_NO_DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMdd");
     private static final int MAX_IMPORT_ROWS = 2000;
@@ -83,6 +92,8 @@ public class RehabPatientServiceImpl implements RehabPatientService {
     @Resource
     private AdminUserApi adminUserApi;
     @Resource
+    private PermissionApi permissionApi;
+    @Resource
     private RehabAuditLogService auditLogService;
     @Resource
     private JdbcTemplate jdbcTemplate;
@@ -93,9 +104,64 @@ public class RehabPatientServiceImpl implements RehabPatientService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public RehabPatientCreateRespVO createPatient(RehabPatientCreateReqVO createReqVO, Long operatorUserId) {
+        boolean selfResponsible = Boolean.TRUE.equals(createReqVO.getSelfResponsible());
+        if (selfResponsible) {
+            LoginUser login = SecurityFrameworkUtils.getLoginUser();
+            Long tenant = TenantContextHolder.getTenantId();
+            if (login == null || tenant == null || TenantContextHolder.isIgnore()
+                    || !Objects.equals(login.getId(), operatorUserId)
+                    || !Objects.equals(login.getUserType(), UserTypeEnum.ADMIN.getValue())
+                    || !Objects.equals(login.getTenantId(), tenant)
+                    || (login.getVisitTenantId() != null && !Objects.equals(login.getVisitTenantId(), tenant))
+                    || !dataPermissionService.isTherapist(operatorUserId)
+                    || !permissionApi.hasAnyPermissions(operatorUserId, "rehab:patient:create")) {
+                throw exception(PATIENT_NO_PERMISSION);
+            }
+            AdminUserRespDTO user = adminUserApi.getUser(operatorUserId);
+            if (user == null || !Objects.equals(user.getStatus(), CommonStatusEnum.ENABLE.getStatus())
+                    || createReqVO.getCurrentTherapistUserId() != null) {
+                throw exception(PATIENT_NO_PERMISSION);
+            }
+            if (!Boolean.TRUE.equals(createReqVO.getInitEpisode()) || StrUtil.isBlank(createReqVO.getCreateRequestId())) {
+                throw new ServiceException(400, "本人接诊需创建初始疗程并提供建档请求编号");
+            }
+        } else if (createReqVO.getCurrentTherapistUserId() != null
+                && !permissionApi.hasAnyPermissions(operatorUserId, "rehab:patient:assign")) {
+            // Preserve existing authorized dispatch, not arbitrary ownership via create.
+            throw exception(PATIENT_NO_PERMISSION);
+        }
+
+        // Reserve a tenant/operator scoped intent in the same InnoDB transaction.
+        // Concurrent retries wait on the same primary key; rollback removes the reservation.
+        String key = createReqVO.getCreateRequestId();
+        String keyHash = null;
+        Long requestTenant = null;
+        if (key != null) {
+            if (!key.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}")) {
+                throw new ServiceException(400, "建档请求编号无效");
+            }
+            requestTenant = TenantContextHolder.getRequiredTenantId();
+            if (TenantContextHolder.isIgnore() || operatorUserId == null) throw exception(PATIENT_NO_PERMISSION);
+            keyHash = DigestUtil.sha256Hex(key.toLowerCase(Locale.ROOT));
+            String fingerprint = DigestUtil.sha256Hex(JsonUtils.toJsonString(createReqVO));
+            jdbcTemplate.update("INSERT INTO rehab_patient_create_request (tenant_id,operator_user_id,request_key_hash,request_fingerprint) "
+                    + "VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE request_key_hash=request_key_hash",
+                    requestTenant, operatorUserId, keyHash, fingerprint);
+            Map<String, Object> reserved = jdbcTemplate.queryForMap("SELECT request_fingerprint,response_json FROM rehab_patient_create_request "
+                    + "WHERE tenant_id=? AND operator_user_id=? AND request_key_hash=? FOR UPDATE", requestTenant, operatorUserId, keyHash);
+            if (!fingerprint.equals(reserved.get("request_fingerprint"))) {
+                throw new ServiceException(409, "该建档请求内容已变化。请先核对原档案，避免重复建档");
+            }
+            if (reserved.get("response_json") != null) {
+                return JsonUtils.parseObject((String) reserved.get("response_json"), RehabPatientCreateRespVO.class);
+            }
+        }
         List<RehabPatientDO> duplicatePatients = patientMapper.selectListByNameAndPhone(createReqVO.getName(), createReqVO.getPhone());
 
         RehabPatientDO patient = BeanUtils.toBean(createReqVO, RehabPatientDO.class);
+        if (selfResponsible) patient.setCurrentTherapistUserId(operatorUserId);
+        // Ordinary create/import can never classify data through client input.
+        patient.setDataOrigin(RehabPatientDataOrigin.REAL);
         if (StrUtil.isBlank(patient.getCurrentStatus())) {
             patient.setCurrentStatus(RehabPatientStatusConstants.ACTIVE);
         }
@@ -108,7 +174,7 @@ public class RehabPatientServiceImpl implements RehabPatientService {
         patientMapper.updateById(new RehabPatientDO().setId(patient.getId()).setPatientNo(patientNo));
         patient.setPatientNo(patientNo);
 
-        Long createdEpisodeId = episodeService.createInitialEpisodeIfNeeded(patient.getId(), createReqVO.getCurrentTherapistUserId(),
+        Long createdEpisodeId = episodeService.createInitialEpisodeIfNeeded(patient.getId(), patient.getCurrentTherapistUserId(),
                 createReqVO.getInitEpisode(), createReqVO.getEpisodeType(), createReqVO.getEpisodePrimaryGoal(), operatorUserId);
         if (createdEpisodeId != null) {
             patientMapper.updateById(new RehabPatientDO().setId(patient.getId())
@@ -119,11 +185,30 @@ public class RehabPatientServiceImpl implements RehabPatientService {
         createOperationLog(patient.getId(), RehabOperationTypeConstants.CREATE, operatorUserId,
                 null, patient, "患者建档");
 
+        if (selfResponsible) {
+            if (createdEpisodeId == null) throw new IllegalStateException("本人接诊的初始疗程未建立");
+            RehabTherapistAssignmentDO assignment = RehabTherapistAssignmentDO.builder()
+                    .patientId(patient.getId()).therapistUserId(operatorUserId)
+                    .roleType(RehabAssignmentConstants.ROLE_PRIMARY)
+                    .assignStatus(RehabAssignmentConstants.STATUS_ACTIVE)
+                    .assignReason("建档时本人接诊").startTime(LocalDateTime.now())
+                    .assignedBy(operatorUserId).build();
+            assignmentMapper.insert(assignment);
+            createOperationLog(patient.getId(), RehabOperationTypeConstants.ASSIGN, operatorUserId,
+                    null, assignment, "建档时本人接诊");
+        }
+
         RehabPatientCreateRespVO respVO = new RehabPatientCreateRespVO();
         respVO.setId(patient.getId());
         respVO.setPatientNo(patientNo);
         respVO.setSuspectedDuplicate(CollUtil.isNotEmpty(duplicatePatients));
         respVO.setDuplicatePatientIds(duplicatePatients.stream().map(RehabPatientDO::getId).collect(Collectors.toList()));
+        if (keyHash != null) {
+            int updated = jdbcTemplate.update("UPDATE rehab_patient_create_request SET response_json=? "
+                    + "WHERE tenant_id=? AND operator_user_id=? AND request_key_hash=? AND response_json IS NULL",
+                    JsonUtils.toJsonString(respVO), requestTenant, operatorUserId, keyHash);
+            if (updated != 1) throw new IllegalStateException("建档回执未保存");
+        }
         return respVO;
     }
 
@@ -132,6 +217,7 @@ public class RehabPatientServiceImpl implements RehabPatientService {
     public void updatePatient(RehabPatientUpdateReqVO updateReqVO, Long operatorUserId) {
         RehabPatientDO oldPatient = validatePatientExists(updateReqVO.getId());
         validatePatientReadable(updateReqVO.getId(), operatorUserId);
+        oldPatient = clinicalSources.patient(updateReqVO.getId());
 
         RehabPatientDO updateObj = BeanUtils.toBean(updateReqVO, RehabPatientDO.class);
         updateObj.clean();
@@ -147,9 +233,8 @@ public class RehabPatientServiceImpl implements RehabPatientService {
     public void deletePatient(Long id, Long operatorUserId) {
         RehabPatientDO oldPatient = validatePatientExists(id);
         validatePatientReadable(id, operatorUserId);
-        if (episodeMapper.selectCount("patient_id", id) > 0
-                || assessmentRecordMapper.selectCountByPatientId(id) > 0
-                || reportMapper.selectCountByPatientId(id) > 0) {
+        oldPatient = clinicalSources.patient(id);
+        if (clinicalSources.hasReferences(id)) {
             throw exception(PATIENT_CAN_NOT_DELETE);
         }
         patientMapper.deleteById(id);
@@ -256,8 +341,8 @@ public class RehabPatientServiceImpl implements RehabPatientService {
             } catch (Exception ex) {
                 String reason = getSafeImportFailureReason(ex);
                 if (!(ex instanceof IllegalArgumentException) && !(ex instanceof ServiceException)) {
-                    log.warn("患者批量导入单行失败，rowNumber={}, patientIdentity={}",
-                            excelRowNumber, identity, ex);
+                    log.warn("患者批量导入单行失败，rowNumber={}, exceptionType={}",
+                            excelRowNumber, ex.getClass().getSimpleName());
                 }
                 failures.add(new RehabPatientImportFailureVO(excelRowNumber, identity, reason));
             }
@@ -278,6 +363,9 @@ public class RehabPatientServiceImpl implements RehabPatientService {
     private void validateImportRow(RehabPatientImportExcelVO row) {
         if (row == null || StrUtil.isBlank(row.getName())) {
             throw new IllegalArgumentException("姓名不能为空");
+        }
+        if (StrUtil.isNotBlank(row.getDataOrigin()) && !RehabPatientDataOrigin.REAL.equals(row.getDataOrigin())) {
+            throw new IllegalArgumentException("模拟资料不能通过普通导入转为业务数据；请使用完整数据迁移或专属资料治理流程");
         }
         if (row.getName().trim().length() > 64) {
             throw new IllegalArgumentException("姓名不能超过 64 个字符");
@@ -741,8 +829,14 @@ public class RehabPatientServiceImpl implements RehabPatientService {
         if (dataPermissionService.isSuperAdmin(userId)) {
             return "admin";
         }
+        if (dataPermissionService.isTenantAdmin(userId)) {
+            return "tenant_admin";
+        }
         if (dataPermissionService.isTherapist(userId)) {
             return "therapist";
+        }
+        if (dataPermissionService.isClinicalReviewer(userId)) {
+            return "clinical_reviewer";
         }
         if (dataPermissionService.isClerk(userId)) {
             return "clerk";

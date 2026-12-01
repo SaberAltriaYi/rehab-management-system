@@ -18,6 +18,10 @@ export const renew = (tenantId: number, expires: string) => request.post({ url: 
 export const getStaffInvitations = (afterId = 0) => request.get<StaffInvitation[]>({ url: root + '/staff-invitations', params: { afterId } })
 export const issueStaffInvitation = (email: string) => request.post<{ id: number; tenantId: number; token: string }>({ url: root + '/staff-invitations', data: { email } })
 export const revokeStaffInvitation = (id: number) => request.post({ url: root + '/staff-invitations/revoke', params: { id } })
+// Account linking is available only to a logged-in employee of the same tenant.
+// The server rechecks email, active subscription, role and invitation atomically.
+export const acceptExistingStaffInvitation = (token: string) =>
+  request.post<number>({ url: root + '/staff-invitations/accept-existing', data: { token } })
 // Deliberately do not inherit the browser's existing tenant/session or persist credentials.
 export async function acceptStaffInvitation(tenantId: number, data: { token: string; username: string; nickname: string; password: string }) {
   const base = `${import.meta.env.VITE_BASE_URL || ''}${import.meta.env.VITE_API_URL || '/admin-api'}`
@@ -30,3 +34,9 @@ export async function acceptStaffInvitation(tenantId: number, data: { token: str
   if (result.code !== 0) throw new Error('Enrollment failed')
   return result.data as number
 }
+
+export interface StaffMember { id: number; username: string; nickname: string; status: number; roles: string[] }
+export type ManagedStaffRole = 'tenant_admin' | 'tenant_rehab_therapist'
+export const getStaffMembers = (afterId = 0) => request.get<StaffMember[]>({ url: root + '/staff', params: { afterId } })
+export const changeStaffRole = (userId: number, roleCode: ManagedStaffRole) => request.post({ url: root + '/staff/role', data: { userId, roleCode } })
+export const disableStaffMember = (userId: number) => request.post({ url: root + '/staff/disable', data: { userId } })

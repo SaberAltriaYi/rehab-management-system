@@ -36,5 +36,8 @@ public class RehabDailyCheckinDO extends BaseDO {
     private Integer fatigueLevel;
     private Integer confidenceLevel;
     private String overallComment;
+    private String clinicSessionKey;
+    private String clinicRequestHash;
+    private String patientFeedback;
 
 }

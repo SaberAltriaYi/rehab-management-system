@@ -30,6 +30,10 @@ public interface RehabAssessmentService {
 
     Map<String, Object> getSfmaBookProtocol();
 
+    Map<String, Object> getSfmaTransferOptions(Long id, Long operatorUserId);
+
+    RehabAssessmentCreateRespVO transferSfmaToNasm(RehabSfmaTransferReqVO reqVO, Long operatorUserId);
+
     List<RehabAssessmentAttachmentRespVO> getAttachmentList(Long assessmentId, Long operatorUserId);
 
     RehabAssessmentAttachmentRespVO uploadAttachment(Long assessmentId, String moduleType, MultipartFile file, Long operatorUserId);

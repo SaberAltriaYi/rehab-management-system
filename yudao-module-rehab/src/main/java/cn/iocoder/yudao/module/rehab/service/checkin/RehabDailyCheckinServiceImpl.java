@@ -65,6 +65,10 @@ public class RehabDailyCheckinServiceImpl implements RehabDailyCheckinService {
     private RehabReassessmentTriggerService triggerService;
     @Resource
     private AdminUserApi adminUserApi;
+    @Resource
+    private cn.iocoder.yudao.module.rehab.service.RehabClinicalSources clinicalSources;
+    @Resource
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     @Override
     public PageResult<RehabDailyCheckinRespVO> getCheckinPage(RehabDailyCheckinPageReqVO reqVO, Long operatorUserId) {
@@ -104,11 +108,48 @@ public class RehabDailyCheckinServiceImpl implements RehabDailyCheckinService {
         if (!ObjUtil.equals(plan.getPatientId(), reqVO.getPatientId()) || !ObjUtil.equals(plan.getEpisodeId(), reqVO.getEpisodeId())) {
             throw exception(TASK_PLAN_MISMATCH);
         }
+        String clinicKey = reqVO.getClinicSessionKey();
+        String clinicHash = null;
+        if (clinicKey != null) {
+            if (!manual || !dataPermissionService.isTherapist(operatorUserId)
+                    || !clinicKey.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}")
+                    || !RehabPlanConstants.CHECKIN_ROLE_THERAPIST.equals(reqVO.getSubmitRoleType())) {
+                throw exception(PATIENT_NO_PERMISSION);
+            }
+            clinicalSources.patient(plan.getPatientId());
+            RehabCarePlanDO locked = clinicalSources.plan(plan.getId());
+            if (!Objects.equals(locked.getPatientId(),reqVO.getPatientId()) || !Objects.equals(locked.getEpisodeId(),reqVO.getEpisodeId()))
+                throw exception(TASK_PLAN_MISMATCH);
+            long tenant = cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getRequiredTenantId();
+            clinicHash = cn.hutool.crypto.digest.DigestUtil.sha256Hex(JsonUtils.toJsonString(reqVO));
+            List<Map<String,Object>> prior = jdbcTemplate.queryForList("SELECT id,submitted_by_user_id,clinic_request_hash,deleted FROM rehab_daily_checkin WHERE tenant_id=? AND plan_id=? AND clinic_session_key=? FOR UPDATE",tenant,plan.getId(),clinicKey);
+            if (!prior.isEmpty()) {
+                Map<String,Object> row=prior.get(0);
+                if (!Objects.equals(((Number)row.get("submitted_by_user_id")).longValue(),operatorUserId)
+                        || !Objects.equals(clinicHash,row.get("clinic_request_hash")) || Boolean.TRUE.equals(row.get("deleted"))) {
+                    throw new cn.iocoder.yudao.framework.common.exception.ServiceException(409,"本次训练请求已存在，请先核对记录");
+                }
+                return ((Number)row.get("id")).longValue();
+            }
+        } else if (reqVO.getPatientFeedback()!=null) {
+            throw new cn.iocoder.yudao.framework.common.exception.ServiceException(400,"患者反馈需关联本次院内训练");
+        }
         if (CollUtil.isEmpty(reqVO.getTaskExecutions())) {
             throw exception(CHECKIN_TASK_EXECUTION_EMPTY);
         }
 
-        Set<Long> taskIds = reqVO.getTaskExecutions().stream().map(RehabTaskExecutionItemVO::getTaskId).collect(Collectors.toSet());
+        // One execution per task in this submission. Reject duplicates instead
+        // of silently dropping evidence or counting it twice in progress/risk.
+        Set<Long> taskIds = new HashSet<>();
+        for (RehabTaskExecutionItemVO item : reqVO.getTaskExecutions()) {
+            if (item == null || item.getTaskId() == null || item.getTaskId() <= 0
+                    || !RehabPlanConstants.COMPLETION_STATUS_LIST.contains(item.getCompletionStatus())) {
+                throw exception(CHECKIN_TASK_EXECUTION_INVALID);
+            }
+            if (!taskIds.add(item.getTaskId())) {
+                throw exception(CHECKIN_TASK_EXECUTION_DUPLICATE);
+            }
+        }
         List<RehabExerciseTaskDO> tasks = taskMapper.selectListByIds(taskIds);
         Map<Long, RehabExerciseTaskDO> taskMap = tasks.stream().collect(Collectors.toMap(RehabExerciseTaskDO::getId, item -> item, (a, b) -> a));
         for (RehabTaskExecutionItemVO item : reqVO.getTaskExecutions()) {
@@ -120,6 +161,7 @@ public class RehabDailyCheckinServiceImpl implements RehabDailyCheckinService {
         }
 
         RehabDailyCheckinDO checkin = BeanUtils.toBean(reqVO, RehabDailyCheckinDO.class);
+        checkin.setClinicRequestHash(clinicHash);
         checkin.setSubmittedByUserId(operatorUserId);
         if (StrUtil.isBlank(checkin.getSubmitRoleType())) {
             checkin.setSubmitRoleType(manual ? RehabPlanConstants.CHECKIN_ROLE_THERAPIST : RehabPlanConstants.CHECKIN_ROLE_PATIENT);
@@ -127,6 +169,7 @@ public class RehabDailyCheckinServiceImpl implements RehabDailyCheckinService {
         if (dataPermissionService.isClerk(operatorUserId)) {
             checkin.setSubmitRoleType(RehabPlanConstants.CHECKIN_ROLE_CLERK);
         }
+        if (clinicKey!=null) checkin.setSubmitRoleType(RehabPlanConstants.CHECKIN_ROLE_THERAPIST);
         if (checkin.getCheckinDate() == null) {
             checkin.setCheckinDate(LocalDate.now());
         }
@@ -280,7 +323,9 @@ public class RehabDailyCheckinServiceImpl implements RehabDailyCheckinService {
             RehabCarePlanDO plan = planMap.get(item.getPlanId());
             if (plan != null) {
                 vo.setPlanNo(plan.getPlanNo());
+                vo.setSourceAssessmentId(plan.getSourceAssessmentId());
             }
+            vo.setClinicSession(item.getClinicSessionKey()!=null);
             AdminUserRespDTO submitter = userMap.get(item.getSubmittedByUserId());
             vo.setSubmitterName(submitter == null ? "" : submitter.getNickname());
             vo.setCourseAttendance(!checkinIdsWithTaskExecutions.contains(item.getId()));

@@ -12,6 +12,16 @@
     </div>
   </ContentWrap>
 
+  <ContentWrap v-if="workspaceEntries.length">
+    <div class="section-title">开始工作</div>
+    <div class="workspace-entries">
+      <el-button v-for="(entry, index) in workspaceEntries" :key="entry.path"
+        :type="index === 0 ? 'primary' : 'default'" @click="router.push(entry.path)">
+        {{ entry.label }}
+      </el-button>
+    </div>
+  </ContentWrap>
+
   <ContentWrap>
     <div class="section-title">我的工作台</div>
     <el-row :gutter="12">
@@ -142,6 +152,8 @@
 <script lang="ts" setup>
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
+import { useUserStore } from '@/store/modules/user'
+import { rehabWorkspaceEntries } from '@/utils/rehabWorkspaceEntry'
 import {
   getRehabDashboardRecentItems,
   getRehabDashboardSummary,
@@ -161,6 +173,12 @@ const opsSummary = ref<any>({})
 const workload = ref<any[]>([])
 const opsRiskOverview = ref<any[]>([])
 const hasOpsData = ref(false)
+const router = useRouter()
+const userStore = useUserStore()
+const workspaceEntries = computed(() => rehabWorkspaceEntries(
+  userStore.getPermissions, userStore.getRoles,
+  hasOpsData.value && typeof opsSummary.value.patientTotal === 'number' ? opsSummary.value.patientTotal : undefined
+))
 
 const ALERT_TYPE_LABELS: Record<string, string> = {
   reassessment_due: '待复评',
@@ -301,6 +319,8 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.workspace-entries { display:flex; flex-wrap:wrap; gap:12px; }
+.workspace-entries :deep(.el-button) { margin:0; }
 .board-head-wrap :deep(.el-card__body) {
   padding-top: 12px;
   padding-bottom: 12px;

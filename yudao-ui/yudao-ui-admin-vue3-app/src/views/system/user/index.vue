@@ -83,6 +83,11 @@
             >
               <Icon icon="ep:plus" /> 新增
             </el-button>
+            <el-button v-if="saasEnabled"
+              type="success" plain v-hasPermi="['system:user:create']"
+              @click="router.push('/saas/staff')">
+              <Icon icon="ep:message" /> 邀请员工
+            </el-button>
             <el-button
               type="warning"
               plain
@@ -234,6 +239,7 @@ defineOptions({ name: 'SystemUser' })
 
 const message = useMessage() // 消息弹窗
 const router = useRouter()
+const saasEnabled = import.meta.env.VITE_SAAS_ENABLE === 'true'
 const { t } = useI18n() // 国际化
 
 const loading = ref(true) // 列表的加载中

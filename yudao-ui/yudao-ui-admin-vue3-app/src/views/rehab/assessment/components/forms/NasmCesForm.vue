@@ -14,6 +14,35 @@
       title="按 NASM-CES 文档录入：过渡动作、动态动作、上肢戴维斯、LESS 与结果汇总。"
     />
 
+    <el-card v-if="localData.source_transfer" shadow="never" class="mb-12px">
+      <template #header>SFMA 原始发现 · 只读引用</template>
+      <div>{{ localData.source_transfer.source_assessment_no || localData.source_transfer.source_assessment_id }} · {{ localData.source_transfer.source_date }}</div>
+      <el-table :data="localData.source_transfer.findings" size="small">
+        <el-table-column prop="movement" label="动作／检查" min-width="180" />
+        <el-table-column prop="side" label="侧别" width="90" />
+        <el-table-column prop="classification" label="分类" width="90" />
+        <el-table-column prop="observation" label="原始观察" min-width="220" />
+      </el-table>
+      <el-alert type="warning" :closable="false" title="只引用原观察，不代表 NASM-CES 诊断或已确认训练重点。" />
+    </el-card>
+    <el-card shadow="never" class="mb-12px">
+      <template #header>临床复核与训练重点（治疗师填写）</template>
+      <el-form label-position="top">
+        <el-form-item label="实际观察到的代偿">
+          <el-input v-model="localData.clinical_followup.observed_compensation" type="textarea" :rows="2" />
+        </el-form-item>
+        <el-form-item label="待核实的解释（假设）">
+          <el-input v-model="localData.clinical_followup.hypothesis_to_check" type="textarea" :rows="2" />
+        </el-form-item>
+        <el-form-item label="补充检查与结果">
+          <el-input v-model="localData.clinical_followup.supplemental_exam" type="textarea" :rows="2" />
+        </el-form-item>
+        <el-form-item label="治疗师确认的训练重点">
+          <el-input v-model="localData.clinical_followup.confirmed_training_focus" type="textarea" :rows="2" placeholder="此处不自动生成练习或剂量，保存后可创建训练计划" />
+        </el-form-item>
+      </el-form>
+    </el-card>
+
     <el-card shadow="never" class="mb-12px">
       <template #header>基础信息区</template>
       <el-form :model="localData.basic_info" label-width="95px">
