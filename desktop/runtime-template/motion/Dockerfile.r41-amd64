@@ -1,0 +1,12 @@
+FROM --platform=linux/amd64 python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+RUN apt-get update && apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b libcairo2 libgdk-pixbuf-2.0-0 fontconfig fonts-noto-cjk libstdc++6 libgomp1 && rm -rf /var/lib/apt/lists/*
+WORKDIR /r41/app
+COPY requirements.txt requirements-motion.txt ./
+RUN python -m pip install --no-cache-dir -r requirements-motion.txt && python -m pip check && python -c 'import opensim; print(opensim.__version__)' && fc-match 'Noto Sans CJK SC:lang=zh-cn' | grep NotoSansCJK
+COPY rehab_reporter/ rehab_reporter/
+COPY static/ static/
+COPY templates/ templates/
+ENV PYTHONPATH=/r41/app OPENAI_ENABLE_AI_ANALYSIS=false
+LABEL rehab.r41.source="7b0234e22581466c600b3f0ca793d323ee888070"
+# Preserve C4's inherited signed V1 startup requirement without fallback.
+ENTRYPOINT ["sh","-c","test \"${REHAB_V6_GATE_ENABLED}\" = \"true\" && test -r \"${REHAB_V6_GATE_DIRECTORY}/policy.json\" && test -r \"${REHAB_V6_GATE_DIRECTORY}/policy.sig\" && test -r \"${REHAB_V6_GATE_PUBLIC_KEY_FILE}\" || { echo 'V6 signed maintenance gate required' >&2; exit 78; }; exec python -m rehab_reporter.assessment_workspace serve --data-dir /data --host 127.0.0.1 --port 8806"]
