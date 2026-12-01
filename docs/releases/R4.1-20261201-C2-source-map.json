@@ -1,0 +1,52 @@
+{
+  "schema": "rehab.r41-source-delivery/1",
+  "candidateId": "R4.1-20261201-C2",
+  "parentCandidate": {
+    "id": "R4.1-20261201-C1",
+    "manifestSha256": "28a0c2216dbf865f882b646400b37ca11d5bb11d071a57517bbfcc9490e24012"
+  },
+  "releaseReady": false,
+  "manifestSha256": "7cf0abbed4988a7ac6dace6af6ca50053a50ddd954f4867c80e1684eb58fb4aa",
+  "payloadInventorySha256": "ef3982f19b4e34e595a5ae394aa4d0a8c304ca3ceea8c66d4a03a66ab7b1dff9",
+  "localImageArchiveSha256": "6eef54d01246b76ae7ff5f9fdfdc649d266e2d1b3d25083c27359fd7eac234a9",
+  "components": {
+    "core": {
+      "repository": "SaberAltriaYi/rehab-management-system",
+      "branch": "release/r4.1-20261201-c1",
+      "sourceRevision": "ce3ff5e3145d5425d75b035fe776e9dc2637adbc",
+      "deliveryRevision": "cc2d4103deeec947228c4a851b704023e0d40e6b",
+      "imageId": "sha256:f010b269fd8c63af167dc5a888ccc6a5e847b32af290371e5e6d9f5e5e18c0d1"
+    },
+    "staff": {
+      "repository": "SaberAltriaYi/rehab-management-system",
+      "branch": "release/r4.1-20261201-c1",
+      "sourceRevision": "ce3ff5e3145d5425d75b035fe776e9dc2637adbc",
+      "deliveryRevision": "cc2d4103deeec947228c4a851b704023e0d40e6b",
+      "imageId": "sha256:462a908ea2f671d649da6d9d6eb1e41886895f1a931ff7cdfe9162ca64fd08d6"
+    },
+    "hep": {
+      "repository": "SaberAltriaYi/hep-home-training-platform",
+      "branch": "release/r4.1-20261201-c1",
+      "sourceRevision": "2167f7b277fb88f6b05e30ce465ddd69f4e8d990",
+      "deliveryRevision": "2167f7b277fb88f6b05e30ce465ddd69f4e8d990",
+      "imageId": "sha256:029481caf504ed5f0db544a56f648e4ecbb51cacc5cc9d90db09e78b6ac85f4f"
+    },
+    "motion": {
+      "repository": "SaberAltriaYi/rehab-reporter",
+      "branch": "release/r4.1-20261201-c1",
+      "sourceRevision": "88edaa354df2970b8457e7fb071603f1382169a3",
+      "deliveryRevision": "88edaa354df2970b8457e7fb071603f1382169a3",
+      "imageId": "sha256:10366b810125439b7515aa3b0f9291e4ef38b1aadf013597f8431098be7a3a55"
+    },
+    "owner": {
+      "repository": "SaberAltriaYi/rehab-management-system",
+      "branch": "release/r4.1-20261201-c2",
+      "sourceRevision": "7df0d06a0b8ff9abfd777ed64aa7e5fe2067f88e",
+      "deliveryRevision": null,
+      "runtimeTreeSha256": "e2a75b9ab9292902a2799b87fd7ade25d83559a839033b7cb28db0718d1cebc4",
+      "runtimeFiles": 34,
+      "deliveryRevisionNote": "Owner source files in the commit containing this map; commit hash is verified separately after push."
+    }
+  },
+  "scope": "Source-only incremental candidate correspondence; no release publication, deployment credentials, data or image archives included. C1 application images unchanged. C2 adds portable guarded local Owner control and a synthetic-only Motion restore test. Full installation and current R4 restore not verified."
+}
