@@ -114,7 +114,17 @@
   </ContentWrap>
 
   <ContentWrap>
-    <el-table v-loading="loading" :data="list" stripe>
+    <div class="patient-mobile-cards" v-loading="loading">
+      <p v-if="!loading && !list.length">暂无可读取的患者，请检查筛选条件。</p>
+      <article v-for="patient in list" :key="patient.id">
+        <strong>{{ patient.name }}</strong>
+        <p>{{ patient.patientNo }} · {{ patient.currentStage || '阶段未记录' }}</p>
+        <p v-if="patient.currentTherapistName">主责：{{ patient.currentTherapistName }}</p>
+        <el-tag v-if="patient.dataOrigin && patient.dataOrigin !== 'REAL'" type="warning">模拟或归档记录</el-tag>
+        <el-button type="primary" v-hasPermi="['rehab:patient:detail']" @click="openDetail(patient.id)">打开患者档案</el-button>
+      </article>
+    </div>
+    <el-table class="patient-desktop-table" v-loading="loading" :data="list" stripe>
       <el-table-column label="患者编号" prop="patientNo" min-width="150" />
       <el-table-column label="姓名" prop="name" min-width="110" />
       <el-table-column label="数据来源" min-width="150">
@@ -414,3 +424,15 @@ onMounted(async () => {
   await Promise.all([loadTherapistOptions(), getList()])
 })
 </script>
+<style scoped>
+.patient-mobile-cards{display:none}
+@media(max-width:700px){
+  .patient-desktop-table{display:none}
+  .patient-mobile-cards{display:grid;gap:12px}
+  .patient-mobile-cards article{padding:14px;border:1px solid var(--el-border-color);border-radius:10px;overflow-wrap:anywhere}
+  .patient-mobile-cards p{margin:8px 0;color:var(--el-text-color-secondary)}
+  .patient-mobile-cards .el-button{display:block;min-height:44px;margin:10px 0 0}
+  :deep(.el-form--inline .el-form-item){max-width:100%;margin-right:0}
+  :deep(.el-form-item__content){min-width:0}
+}
+</style>

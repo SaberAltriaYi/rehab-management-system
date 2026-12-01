@@ -16,6 +16,9 @@ import cn.iocoder.yudao.module.system.dal.mysql.oauth2.OAuth2AccessTokenMapper;
 import cn.iocoder.yudao.module.system.dal.mysql.oauth2.OAuth2RefreshTokenMapper;
 import cn.iocoder.yudao.module.system.dal.redis.oauth2.OAuth2AccessTokenRedisDAO;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
+import cn.iocoder.yudao.module.system.service.saas.StaffMobileIngress;
+import cn.iocoder.yudao.module.system.service.saas.StaffMobilePolicyService;
+import cn.iocoder.yudao.module.system.service.saas.StaffMobileSessionGuard;
 import org.assertj.core.util.Lists;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.mock.mockito.MockBean;
@@ -38,7 +41,7 @@ import static org.mockito.Mockito.when;
  *
  * @author 芋道源码
  */
-@Import({OAuth2TokenServiceImpl.class, OAuth2AccessTokenRedisDAO.class})
+@Import({OAuth2TokenServiceImpl.class, OAuth2AccessTokenRedisDAO.class, StaffMobileSessionGuard.class})
 public class OAuth2TokenServiceImplTest extends BaseDbAndRedisUnitTest {
 
     @Resource
@@ -56,6 +59,58 @@ public class OAuth2TokenServiceImplTest extends BaseDbAndRedisUnitTest {
     private OAuth2ClientService oauth2ClientService;
     @MockBean
     private AdminUserService adminUserService;
+    @MockBean
+    private StaffMobileIngress staffMobileIngress;
+    @MockBean
+    private StaffMobilePolicyService staffMobilePolicyService;
+
+    @Test
+    public void testStaffMobileActualPersistedTokenAdmissionAndRefresh() {
+        // Disposable existing OAuth2 DB/Redis fixture, no business identity or
+        // role records created; eligibility is mocked separately from token IO.
+        TenantContextHolder.setTenantId(11L);
+        Long userId=23L;
+        Integer type=UserTypeEnum.ADMIN.getValue();
+        String client="default";
+        OAuth2ClientDO clientDO=randomPojo(OAuth2ClientDO.class).setClientId(client)
+                .setAccessTokenValiditySeconds(300).setRefreshTokenValiditySeconds(600);
+        when(oauth2ClientService.validOAuthClientFromCache(eq(client))).thenReturn(clientDO);
+        when(adminUserService.getUser(userId)).thenReturn(randomPojo(AdminUserDO.class));
+        when(staffMobileIngress.mobile()).thenReturn(false);
+        OAuth2AccessTokenDO desktop=oauth2TokenService.createAccessToken(userId,type,client,List.of());
+        when(staffMobileIngress.mobile()).thenReturn(true);
+        when(staffMobilePolicyService.requireAllowed(11L,userId)).thenReturn(1L);
+        org.springframework.mock.web.MockHttpServletRequest request=new org.springframework.mock.web.MockHttpServletRequest("POST","/admin-api/system/auth/login");
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(new org.springframework.web.context.request.ServletRequestAttributes(request));
+        try {
+            OAuth2AccessTokenDO mobile=oauth2TokenService.createAccessToken(userId,type,client,null);
+            OAuth2RefreshTokenDO persisted=oauth2RefreshTokenMapper.selectByRefreshToken(mobile.getRefreshToken());
+            assertNotNull(persisted);
+            assertEquals(mobile.getScopes(),persisted.getScopes());
+            assertEquals(11L,persisted.getTenantId());
+            assertNotEquals(desktop.getScopes(),mobile.getScopes());
+            request.setMethod("GET");request.setRequestURI("/admin-api/rehab/patient/get");
+            assertEquals(userId,oauth2TokenService.checkAccessToken(mobile.getAccessToken()).getUserId());
+            assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                    ()->oauth2TokenService.checkAccessToken(desktop.getAccessToken()));
+            request.setMethod("POST");request.setRequestURI("/admin-api/system/auth/refresh-token");
+            OAuth2AccessTokenDO renewed=oauth2TokenService.refreshAccessToken(mobile.getRefreshToken(),client);
+            assertEquals(mobile.getScopes(),renewed.getScopes());
+            when(staffMobilePolicyService.requireAllowed(11L,userId)).thenThrow(new org.springframework.security.access.AccessDeniedException("closed"));
+            assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                    ()->oauth2TokenService.refreshAccessToken(mobile.getRefreshToken(),client));
+            request.setMethod("GET");request.setRequestURI("/admin-api/rehab/patient/get");
+            assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                    ()->oauth2TokenService.checkAccessToken(renewed.getAccessToken()));
+            assertNotNull(oauth2AccessTokenMapper.selectByAccessToken(renewed.getAccessToken()));
+            when(staffMobileIngress.mobile()).thenReturn(false);
+            assertEquals(userId,oauth2TokenService.checkAccessToken(desktop.getAccessToken()).getUserId());
+            assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                    ()->oauth2TokenService.checkAccessToken(renewed.getAccessToken()));
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+    }
 
     @Test
     public void testCreateAccessToken() {

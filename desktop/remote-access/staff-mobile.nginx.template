@@ -1,0 +1,40 @@
+# REVIEW TEMPLATE ONLY -- deliberately not a .conf; never auto-loaded.
+# Operator must separately approve a private Wi-Fi host bind, firewall subnet,
+# certificate/trust and distinct staff origin before rendering this file.
+# Core and desktop/patient ports must remain inaccessible to Wi-Fi clients.
+# Do not expose Motion/HEP standalone tokens, internal routes or other ports.
+server {
+    listen <APPROVED_INTERNAL_GATEWAY_PORT> ssl;
+    server_name <APPROVED_PRIVATE_HOST>;
+    ssl_certificate <APPROVED_CERTIFICATE>;
+    ssl_certificate_key <APPROVED_CERTIFICATE_KEY>;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;
+    access_log off;
+    root /usr/share/nginx/html;
+    index index.html;
+    client_max_body_size 8m;
+    # Require separately approved private network at host firewall too.
+    allow <APPROVED_SUBNET>;
+    deny all;
+    add_header Cache-Control "no-store" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+    add_header X-Frame-Options DENY always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    location ^~ /admin-api/ {
+        # Include is operator-only and contains a single proxy_set_header
+        # X-Rehab-Staff-Ingress directive with the independently held key.
+        include <PROTECTED_GATEWAY_HEADER_INCLUDE>;
+        proxy_set_header Host <APPROVED_PRIVATE_HOST>;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_pass http://127.0.0.1:48080;
+        proxy_http_version 1.1;
+    }
+    location ^~ /app-api/ { return 404; }
+    location ^~ /internal/ { return 404; }
+    location ^~ /owner/ { return 404; }
+    location / { try_files $uri $uri/ /index.html; }
+}

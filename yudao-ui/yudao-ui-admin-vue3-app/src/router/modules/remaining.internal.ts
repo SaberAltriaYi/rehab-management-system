@@ -22,6 +22,9 @@ const remainingRouter: AppRouteRecordRaw[] = [
     { path: '/saas/staff', name: 'SaasStaff', component: Layout, meta: { hidden: true }, children: [
       { path: '', name: 'SaasStaffInvitations', component: () => import('@/views/saas/Staff.vue'), meta: { title: '人员与权限', noCache: true } }
     ] },
+    { path: '/system/staff-mobile', name: 'StaffMobileSettings', component: Layout, meta: { hidden: true }, children: [
+      { path: '', name: 'StaffMobileSettingsPage', component: () => import('@/views/system/staffMobile/index.vue'), meta: { title: '员工手机访问', noCache: true } }
+    ] },
     { path: '/saas/platform', name: 'SaasPlatform', component: Layout, meta: { hidden: true }, children: [
       { path: '', name: 'SaasPlatformConsole', component: () => import('@/views/saas/Platform.vue'), meta: { title: '平台管理', noCache: true } }
     ] }

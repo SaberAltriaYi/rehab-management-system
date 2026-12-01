@@ -1,0 +1,143 @@
+{
+  "candidateId": "R4.1-20261201-C3",
+  "parentDeliveryRevision": "547a72131fc1a0aa48def052dd549e1674895db2",
+  "parentManifestSha256": "7cf0abbed4988a7ac6dace6af6ca50053a50ddd954f4867c80e1684eb58fb4aa",
+  "buildSourceRevision": "e81e9ccaa9748c4b2c7874ba31acf8595df21c6e",
+  "changedSourceFiles": [
+    {
+      "path": "deploy/internal/migrations.manifest",
+      "baseMatches": true,
+      "candidateSha256": "aa15b8e6957ff7bfa21eecce6ed8935b098c589d7c1b839eeaa400314105e00f"
+    },
+    {
+      "path": "deploy/internal/nginx.conf",
+      "baseMatches": true,
+      "candidateSha256": "dd034b4354b9bfc3fd8f660e4a8bdc9ca2c2526f4cf68c8cf5deb376fe78bf78"
+    },
+    {
+      "path": "desktop/remote-access/staff-mobile.nginx.template",
+      "baseMatches": true,
+      "candidateSha256": "f95297a9881d5cba5170a0bb88e3cfd2ecc7d251754122b76bd497616e149a51"
+    },
+    {
+      "path": "desktop/runtime-template/admin/nginx.conf.template",
+      "baseMatches": true,
+      "candidateSha256": "e9efc95744ca298690a0d263801e829089921bba00497c4ce81fde448dea41d9"
+    },
+    {
+      "path": "sql/mysql/rehab-staff-mobile-policy-v1.sql",
+      "baseMatches": true,
+      "candidateSha256": "300dfa730057fd643049147f5d38ed1326f85950d091105a34e1d41858448b98"
+    },
+    {
+      "path": "yudao-module-system/src/main/java/cn/iocoder/yudao/module/system/controller/admin/saas/StaffMobileSettingsController.java",
+      "baseMatches": true,
+      "candidateSha256": "2cbcad0f9ff6736ae6a30ca31026f809ccbde0451d2f2baf7f0c111f545a766e"
+    },
+    {
+      "path": "yudao-module-system/src/main/java/cn/iocoder/yudao/module/system/service/auth/AdminAuthServiceImpl.java",
+      "baseMatches": true,
+      "candidateSha256": "c629facc56b5db3e1bfc34423ec52cffd42444930fcaf049026d5074b5fa3ef4"
+    },
+    {
+      "path": "yudao-module-system/src/main/java/cn/iocoder/yudao/module/system/service/oauth2/OAuth2TokenServiceImpl.java",
+      "baseMatches": true,
+      "candidateSha256": "a13be30dad9ba6eb9c7d0c3836aff111ed101c3748c44cdb6603e92b007311b1"
+    },
+    {
+      "path": "yudao-module-system/src/main/java/cn/iocoder/yudao/module/system/service/saas/StaffMobileIngress.java",
+      "baseMatches": true,
+      "candidateSha256": "bd5b6fe6ef1baa18f83cbf9d96a37e74213a1a7b8928a0c282db02c0d14bafac"
+    },
+    {
+      "path": "yudao-module-system/src/main/java/cn/iocoder/yudao/module/system/service/saas/StaffMobileIngressFilter.java",
+      "baseMatches": true,
+      "candidateSha256": "c6ed743fe9ec79ba8897a5d03b8fa51da67a8a818264eb656e50ed68cb5c5646"
+    },
+    {
+      "path": "yudao-module-system/src/main/java/cn/iocoder/yudao/module/system/service/saas/StaffMobilePolicyService.java",
+      "baseMatches": true,
+      "candidateSha256": "09fdf210a847b1ff8d19621e384c59cde1cf789a4cd3de14fdebd2cf5ce23a0c"
+    },
+    {
+      "path": "yudao-module-system/src/main/java/cn/iocoder/yudao/module/system/service/saas/StaffMobileSessionGuard.java",
+      "baseMatches": true,
+      "candidateSha256": "cba3dd30565311f999546163f4b31e97177cad0d226e3d800809de4e01d23ad4"
+    },
+    {
+      "path": "yudao-module-system/src/test/java/cn/iocoder/yudao/module/system/service/oauth2/OAuth2TokenServiceImplTest.java",
+      "baseMatches": true,
+      "candidateSha256": "591f3bede95065f1775309666880b400e1682e4b9a2d53bbd0bd2d4ecb450ce2"
+    },
+    {
+      "path": "yudao-module-system/src/test/java/cn/iocoder/yudao/module/system/service/saas/StaffMobilePolicyTest.java",
+      "baseMatches": true,
+      "candidateSha256": "b5156f7df09cdf04b0333546a06005a6384b855200b44962b8cd1a9d88e4dc67"
+    },
+    {
+      "path": "yudao-ui/yudao-ui-admin-vue3-app/src/api/system/staffMobile/index.ts",
+      "baseMatches": true,
+      "candidateSha256": "24d3a1e32ef9aab422afa01d124139c2215c58ccfedf1624c6f1cdb776ad3623"
+    },
+    {
+      "path": "yudao-ui/yudao-ui-admin-vue3-app/src/layout/components/UserInfo/src/UserInfo.vue",
+      "baseMatches": true,
+      "candidateSha256": "ce07cec1abc39cb172c3d7b60fa78405c511a33c19f72b1907976f9ee63f6c86"
+    },
+    {
+      "path": "yudao-ui/yudao-ui-admin-vue3-app/src/router/modules/remaining.internal.ts",
+      "baseMatches": true,
+      "candidateSha256": "bd7440b12a275c60e4e62d84e8b3f8b7bffc98fa09f5700cd5408d87c4b3d2dd"
+    },
+    {
+      "path": "yudao-ui/yudao-ui-admin-vue3-app/src/router/modules/remaining.ts",
+      "baseMatches": true,
+      "candidateSha256": "432622e4adf7191280d1fdb2c8990b58cf6d920e095ae97831578997373dc103"
+    },
+    {
+      "path": "yudao-ui/yudao-ui-admin-vue3-app/src/views/rehab/assessment/create/index.vue",
+      "baseMatches": true,
+      "candidateSha256": "ab05707783b6e0ad8cb376b263ffec12c75a2ca7c0d94d03a65eaa4a25ed9f1c"
+    },
+    {
+      "path": "yudao-ui/yudao-ui-admin-vue3-app/src/views/rehab/patient/detail/index.vue",
+      "baseMatches": true,
+      "candidateSha256": "e6c3031b20814c4e6bbf5ada07ff3c99a4515f39f1e9ffb65e5712352c0b033f"
+    },
+    {
+      "path": "yudao-ui/yudao-ui-admin-vue3-app/src/views/rehab/patient/index.vue",
+      "baseMatches": true,
+      "candidateSha256": "bf406b1ecfe492c7d169af118602d344c71500fd1d672aff4a66546903d113ac"
+    },
+    {
+      "path": "yudao-ui/yudao-ui-admin-vue3-app/src/views/saas/Staff.vue",
+      "baseMatches": true,
+      "candidateSha256": "caf8b18a6e1413d312b9580042d3a8b2efdba853cdffadf158d78e966be8736b"
+    },
+    {
+      "path": "yudao-ui/yudao-ui-admin-vue3-app/src/views/system/staffMobile/index.vue",
+      "baseMatches": true,
+      "candidateSha256": "1323363e911ccf207dfbce5f4784351edd34de435c0c7f0a9b85a7fce6d10bda"
+    }
+  ],
+  "coreImageId": "sha256:665630bd5013eb631faab1e463f77e8df3814fd300bbb01219cf2d11a254067a",
+  "coreJarSha256": "ee4ad2861333202eb6bb736a57b29f4b71d22f2c79d35cc998e717c85c7b835f",
+  "staffImageId": "sha256:62aa277216848e18f776a77fbbcccae835e5f3ec91191cb3160ab95887b8bcd4",
+  "staffFrontendBuildReceipt": {
+    "schemaVersion": 1,
+    "buildMode": "isolated-internal-env",
+    "commitSha": "e81e9ccaa9748c4b2c7874ba31acf8595df21c6e",
+    "sourceSha256": "688993d73d7ce83e0d2d2484fbd66051090047437a62a629e0e93c49acff08ae",
+    "sourceFileCount": 1761,
+    "outputSha256": "61091583b149d93b2cdf30187f2817a7b5d08ce8a7f4c519e4175525e35ae15a",
+    "outputFileCount": 1042,
+    "builtAt": "2026-12-01T12:18:07.146Z"
+  },
+  "unchangedComponents": {
+    "hep": "2167f7b277fb88f6b05e30ce465ddd69f4e8d990",
+    "motion": "88edaa354df2970b8457e7fb071603f1382169a3",
+    "owner": "7df0d06a0b8ff9abfd777ed64aa7e5fe2067f88e"
+  },
+  "releaseReady": false,
+  "scope": "source-only candidate; not approved to install, migrate, expose network or change identity"
+}

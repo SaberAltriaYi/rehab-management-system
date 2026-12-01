@@ -48,3 +48,4 @@
 047|91d29f4121c243588c676e2850e6a933b9589c559bcff5bc616c62a3c2ffad58|sql/mysql/rehab-patient-create-request-v1.sql|患者建档意图幂等账本（不变更既有患者归属）
 048|b09bf46729a3b3120980f71bc537e7a4af850ec09e1890f38c2ccbf776285c2c|sql/mysql/rehab-health-intake-v1.sql|健康档案日期版本与评估时点快照（不变更已有资料）
 049|ee9b08cc725dbc707b3e2d9e52273849d29bde70b75d5265334a171ea9f1c848|sql/mysql/rehab-clinic-session-v1.sql|院内训练标识、患者反馈与请求去重（保留旧打卡）
+050|300dfa730057fd643049147f5d38ed1326f85950d091105a34e1d41858448b98|sql/mysql/rehab-staff-mobile-policy-v1.sql|机构员工手机访问默认关闭及策略版本（不修改原有角色）

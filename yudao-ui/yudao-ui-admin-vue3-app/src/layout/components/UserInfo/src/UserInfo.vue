@@ -8,6 +8,7 @@ import { useUserStore } from '@/store/modules/user'
 import LockDialog from './components/LockDialog.vue'
 import LockPage from './components/LockPage.vue'
 import { useLockStore } from '@/store/modules/lock'
+import { getStaffMobileCapability } from '@/api/system/staffMobile'
 
 defineOptions({ name: 'UserInfo' })
 
@@ -25,6 +26,17 @@ const prefixCls = getPrefixCls('user-info')
 
 const avatar = computed(() => userStore.user.avatar || avatarImg)
 const userName = computed(() => userStore.user.nickname ?? 'Admin')
+const canManageStaffMobile = ref(false)
+watch(() => [userStore.user.id, userStore.getRoles.join(',')], async (_, __, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
+  canManageStaffMobile.value = false
+  if (import.meta.env.VITE_SAAS_ENABLE !== 'true' || !userStore.getRoles.includes('tenant_admin')) return
+  try {
+    const allowed = await getStaffMobileCapability()
+    if (active) canManageStaffMobile.value = allowed === true
+  } catch { /* backend remains authoritative */ }
+}, { immediate: true })
 
 // 锁定屏幕
 const lockStore = useLockStore()
@@ -67,6 +79,10 @@ const toDocument = () => {
         <ElDropdownItem>
           <Icon icon="ep:tools" />
           <div @click="toProfile">{{ t('common.profile') }}</div>
+        </ElDropdownItem>
+        <ElDropdownItem v-if="canManageStaffMobile" @click="push('/system/staff-mobile')">
+          <Icon icon="ep:iphone" />
+          <div>系统设置 · 员工手机访问</div>
         </ElDropdownItem>
         <ElDropdownItem>
           <Icon icon="ep:menu" />

@@ -125,7 +125,7 @@
         </el-card>
       </template>
 
-      <el-form-item class="mt-16px">
+      <el-form-item class="mt-16px assessment-save-actions">
         <el-button type="primary" :loading="submitLoading" @click="submitForm('draft')">保存草稿</el-button>
         <el-button type="primary" plain :loading="submitLoading" @click="submitForm('continue')">
           保存并继续编辑
@@ -571,6 +571,9 @@ const submitForm = async (action: SaveAction) => {
     if (error?.message) {
       message.error(error.message)
     }
+    if (error?.isAxiosError && isEditMode.value) {
+      message.warning('保存结果尚未确认。请在网络恢复后先重新打开本次评估核对已保存内容，再决定是否再次提交。')
+    }
   } finally {
     submitLoading.value = false
   }
@@ -697,3 +700,9 @@ onMounted(async () => {
   }
 })
 </script>
+<style scoped>
+@media(max-width:700px){
+  .assessment-save-actions :deep(.el-form-item__content){display:flex;flex-wrap:wrap;gap:10px}
+  .assessment-save-actions :deep(.el-button){margin:0;min-height:44px;flex:1 0 42%}
+}
+</style>

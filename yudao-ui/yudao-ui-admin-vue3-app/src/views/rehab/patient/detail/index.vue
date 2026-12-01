@@ -1,6 +1,6 @@
 <template>
   <ContentWrap>
-    <div class="mb-12px flex items-center justify-between">
+    <div class="mb-12px flex items-center justify-between flex-wrap gap-8px">
       <div class="text-16px font-bold">患者详情</div>
       <div>
         <el-button @click="goBack">返回列表</el-button>
@@ -41,7 +41,7 @@
           "
         />
         <el-row :gutter="12" class="mb-12px">
-          <el-col :span="16">
+          <el-col :xs="24" :sm="16">
             <el-card shadow="never">
               <template #header>基本信息</template>
               <el-descriptions :column="2" border>
@@ -59,7 +59,7 @@
               </el-descriptions>
             </el-card>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="8">
             <el-card shadow="never" class="mb-12px">
               <template #header>CRM 绑定</template>
               <el-descriptions :column="1" border>
@@ -141,7 +141,16 @@
               </el-form-item>
             </el-form>
 
-            <el-table :data="assessmentList" stripe>
+            <div class="clinical-mobile-cards">
+              <article v-for="row in assessmentList" :key="row.id">
+                <strong>{{ getAssessmentTypeLabel(row.assessmentType) }}</strong>
+                <p>{{ row.assessmentDate || '-' }} · {{ row.status === 'draft' ? '草稿' : row.status }}</p>
+                <el-button type="primary" v-if="row.status === 'draft'" v-hasPermi="['rehab:assessment:update']" @click="push('/rehab/assessment/edit/' + row.id)">继续草稿</el-button>
+                <el-button v-hasPermi="['rehab:assessment:detail']" @click="openAssessmentDetail(row.id)">详情</el-button>
+              </article>
+              <p v-if="!assessmentList.length">暂无评估记录</p>
+            </div>
+            <el-table class="clinical-desktop-table" :data="assessmentList" stripe>
               <el-table-column label="assessment_no" prop="assessmentNo" min-width="160" />
               <el-table-column label="episode_no" prop="episodeNo" min-width="140" />
               <el-table-column label="类型" min-width="140">
@@ -230,7 +239,15 @@
                 <el-button @click="loadPlanList">刷新</el-button>
               </el-form-item>
             </el-form>
-            <el-table :data="planList" stripe>
+            <div class="clinical-mobile-cards">
+              <article v-for="row in planList" :key="row.id">
+                <strong>{{ row.planName }}</strong><p>{{ row.status }} · {{ row.startDate || '-' }} ~ {{ row.endDate || '-' }}</p>
+                <p>{{ row.latestProgressSummary || '暂无进度摘要' }}</p>
+                <el-button v-hasPermi="['rehab:plan:detail']" @click="openPlanDetail(row)">查看计划</el-button>
+              </article>
+              <p v-if="!planList.length">暂无训练计划</p>
+            </div>
+            <el-table class="clinical-desktop-table" :data="planList" stripe>
               <el-table-column label="plan_no" prop="planNo" min-width="150" />
               <el-table-column label="episode_no" prop="episodeNo" min-width="140" />
               <el-table-column label="名称" prop="planName" min-width="180" />
@@ -350,7 +367,13 @@
                 <el-button @click="loadHepCheckins">刷新家庭训练</el-button>
               </div>
               <el-alert v-if="hepCheckinError" type="warning" :closable="false" :title="hepCheckinError" />
-              <el-table v-loading="hepCheckinLoading" :data="hepCheckinList" stripe>
+              <div class="clinical-mobile-cards" v-loading="hepCheckinLoading">
+                <article v-for="row in hepCheckinList" :key="row.eventId">
+                  <strong>{{ row.checkinDate }}</strong><p>HEP 家庭训练 · 已完成</p>
+                  <el-button v-if="canViewHepFeedback" @click="openHepFeedback(row)">查看患者反馈</el-button>
+                </article>
+              </div>
+              <el-table class="clinical-desktop-table" v-loading="hepCheckinLoading" :data="hepCheckinList" stripe>
                 <el-table-column label="训练日期" prop="checkinDate" />
                 <el-table-column label="来源"><template #default>HEP 家庭训练</template></el-table-column>
                 <el-table-column label="训练状态"><template #default>已完成</template></el-table-column>
@@ -1549,6 +1572,14 @@ watch([id, () => detail.value?.currentEpisode?.id, activeTab], () => {
 </script>
 
 <style scoped>
+.clinical-mobile-cards{display:none}
+@media(max-width:700px){
+  .clinical-desktop-table{display:none}
+  .clinical-mobile-cards{display:grid;gap:12px}
+  .clinical-mobile-cards article{padding:14px;border:1px solid var(--el-border-color);border-radius:10px;overflow-wrap:anywhere}
+  .clinical-mobile-cards p{color:var(--el-text-color-secondary);margin:8px 0}
+  .clinical-mobile-cards .el-button{min-height:44px;margin:4px 6px 4px 0}
+}
 .preview-wrap {
   background: #fff;
   color: #1f2937;

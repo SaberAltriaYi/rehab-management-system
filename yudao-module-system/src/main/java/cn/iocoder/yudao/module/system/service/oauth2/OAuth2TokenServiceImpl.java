@@ -62,6 +62,8 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
     private AdminUserService adminUserService;
     @Autowired(required = false)
     private TenantLicenseGuard tenantLicenseGuard;
+    @Autowired
+    private cn.iocoder.yudao.module.system.service.saas.StaffMobileSessionGuard staffMobileSessionGuard;
 
     @org.springframework.beans.factory.annotation.Value("${yudao.deployment.mode:enterprise}")
     private String deploymentMode;
@@ -77,6 +79,9 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public OAuth2AccessTokenDO createAccessToken(Long userId, Integer userType, String clientId, List<String> scopes) {
+        if (staffMobileSessionGuard != null) {
+            scopes = staffMobileSessionGuard.issue(TenantContextHolder.getTenantId(), userId, userType, clientId, scopes);
+        }
         if (tenantLicenseGuard != null) {
             tenantLicenseGuard.requireTenant(TenantContextHolder.getTenantId());
         }
@@ -101,6 +106,10 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
         }
 
         requireSaasEnabledAdmin(refreshTokenDO.getTenantId(), refreshTokenDO.getUserId(), refreshTokenDO.getUserType());
+        if (staffMobileSessionGuard != null) {
+            staffMobileSessionGuard.verify(refreshTokenDO.getTenantId(), refreshTokenDO.getUserId(),
+                    refreshTokenDO.getUserType(), refreshTokenDO.getScopes(), false);
+        }
 
         // 校验 Client 匹配
         OAuth2ClientDO clientDO = oauth2ClientService.validOAuthClientFromCache(clientId);
@@ -172,6 +181,11 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
             }
         }
         requireSaasEnabledAdmin(accessTokenDO.getTenantId(), accessTokenDO.getUserId(), accessTokenDO.getUserType());
+        if (staffMobileSessionGuard != null) {
+            staffMobileSessionGuard.verify(accessTokenDO.getTenantId(), accessTokenDO.getUserId(),
+                    accessTokenDO.getUserType(), accessTokenDO.getScopes(),
+                    java.util.Objects.equals(accessToken, accessTokenDO.getRefreshToken()));
+        }
         return accessTokenDO;
     }
 
@@ -239,6 +253,8 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
                 .setUserId(userId).setUserType(userType)
                 .setClientId(clientDO.getClientId()).setScopes(scopes)
                 .setExpiresTime(LocalDateTime.now().plusSeconds(clientDO.getRefreshTokenValiditySeconds()));
+        // Persist the authenticated tenant explicitly, including when ORM tenant filling is disabled.
+        refreshToken.setTenantId(TenantContextHolder.getTenantId());
         oauth2RefreshTokenMapper.insert(refreshToken);
         return refreshToken;
     }
