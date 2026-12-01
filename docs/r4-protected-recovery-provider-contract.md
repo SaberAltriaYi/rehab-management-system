@@ -81,6 +81,32 @@ intake. Tests exercise only the intake protocol using an in-memory
 test authority and a temporary journal; they do not qualify the
 provider, full application restoration, or any release gate.
 
+## Owner SQLite state section
+
+`desktop/license-control/owner-state-recovery.mjs` now implements
+a narrow custodial operation for the existing Owner store: a closed
+and sidecar-free private SQLite file is checked in immutable read-only
+mode, including audit-chain integrity, aggregate state and public signer
+identity. The opaque database bytes are streamed through the existing
+authenticated archive mechanism. Restoration requires the expected
+section identity, a separately admitted detached target, and a new
+private directory; publication cannot overwrite an existing database.
+The restored database bytes and audit/signer state are checked before
+publication.
+
+This section contains encrypted database fields, not a vault reference.
+It must remain detached until the real custodian restores the original
+vault and the executor qualifies isolation and authorization. In
+particular, copying Owner state is not permission to accept its old
+sessions, grants, or operate its signer from another deployment.
+The integration test uses the real original Owner store and licensing
+service, a nonclinical identity, and the original synthetic vault
+already present in memory. It proves the state section, unchanged source,
+same restored signer and a fresh synthetic MFA login, **not** independent
+vault restoration or a live authorization/execution chain. No production
+entry calls this operation yet; the missing protected reference and
+authority interfaces above remain mandatory.
+
 ## Qualification gate
 
 Before exposing the local operator action, implement and verify the
