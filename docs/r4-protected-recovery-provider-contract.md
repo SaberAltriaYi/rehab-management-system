@@ -1,0 +1,92 @@
+# R4/V1 independent protected recovery component — development contract
+
+The independent local component is scoped to the existing
+`rehab-r8-r4-clean-20261127` source, its seven Compose containers and
+seven named volume slots, and the existing Owner and stack LaunchAgents.
+Its only target is the dedicated `rehab-r41-restore-review-20261201`
+project and its separately owned seven volumes. Backup output stays
+under the existing private RehabSecureBackup directory for the source.
+Neither a source path, target path, shell command, listener, certificate
+trust change, business role, nor arbitrary Docker argument is a user
+parameter. The QA cold controller remains synthetic-only.
+
+## Existing mechanisms and the missing provider
+
+The desktop `core_backup_headless.rs` entry is for the default launcher
+deployment; its backup manifest covers Core SQL and attachments using
+age-scrypt, not the seven-service R4 deployment. Its password-recovery
+sibling is purpose-limited to admin credential recovery. Neither issues
+an R4 whole-stack backup authorization.
+
+The R4 initial enrollment code uses the macOS Keychain Owner-vault item,
+an independently held disaster-recovery passphrase and the
+`rehab-r8-owner-recovery/1` scrypt/AES-256-GCM envelope. It created a
+vault envelope and a consistent Owner SQLite/vault envelope and proved
+the *initial* restored signer and MFA. That enrollment entry is not a
+current capture or restore-only API. Its enrollment/initialization
+actions must not be repeated. The historical envelope's existence does
+not establish current Owner-state coverage.
+
+The original install also provisioned separate TLS CA/leaf, Core JWT
+and V1 maintenance authority material and runtime configuration. The
+existing Owner envelope does not establish coverage of these references.
+The original installed Owner has no purpose-bound backup authorization
+route; its frozen write restrictions remain unchanged. Its generic
+audit checkpoint and administrator recovery authorization are not
+permission to run this component.
+
+## Required composition boundary (not installed)
+
+The Owner/installer protected-material custodian must expose a supported
+local provider and a protected-reference restoration path. That
+provider, not an HTTP client or this journal, owns native authentication,
+exact-plan authorization, atomic consumption, protected secret handling,
+and independently verifiable durable acceptance. Its public interface
+must provide:
+
+| Interface | Input | Output / guarantee |
+|---|---|---|
+| Prepare and authorize | Fixed source/target identity, exact action, capacity and provider digests, short-lived operation ID, displayed impact | Locally authenticated purpose-bound authorization. No session secret in a journal or evidence. |
+| Consume once | Exact prepared plan | Atomic provider-side durable acceptance or same accepted receipt on retry; different plan or reused acceptance denied. |
+| `readAccepted(id)`, `verifyAccepted(receipt, plan)` | Already prepared operation ID, exact expected plan | Authenticated `rehab.r4.protected-acceptance/1` metadata: operation ID, plan digest, provider digest, opaque acceptance ID, accepted timestamp. Works after Owner stops. No new authentication or authorization created by reconciliation. |
+| Protected current reference capture | Accepted BACKUP_ONLY operation, fixed source pin, held cold barrier | Opaque sealed reference streams and authenticated metadata binding current Owner state/vault, authority, cert/key references, Core JWT, and required runtime credentials/configuration to source identity. Never expose plaintext private keys or secrets in process output, argv, evidence, or an unprotected intermediate file. The existing custodian must implement sealing internally. |
+| Independent protected restoration | Separately accepted RESTORE_INDEPENDENT operation, authenticated archive, fixed detached target pin | Apply only sealed references through the custodian to the detached target; report certificate/authority/Owner identity readback and original-reference consistency without changing the daily Keychain, policy, trust, or volumes. Reject unsupported references; no generated substitute keys. |
+| `readStepReceipt(id,phase)`, `verifyStepReceipt(receipt,plan)` | Exact accepted operation and phase | Authenticated receipt with operation ID, plan digest, acceptance ID, predecessor, new phase, evidence digest. Executor must persist intent before side effects. The provider must qualify clean shutdown, source identity, archive integrity, source resumption, target isolation, and application readback at their respective steps. |
+| Abort / cancellation readback | Exact operation and acceptance (when accepted) | Authenticated abort after the original source is restored or the independent target safely contained. For an unaccepted plan, authoritative irreversible cancellation before permitting another operation. Expiry alone is insufficient. |
+
+No provider may be selected by arbitrary operator-supplied module path.
+An installed, reviewable local component must compose the actual
+provider, authenticate its binding and enforce this exact scope. No
+new generic shell or privileged execution capability is required or
+permitted by this contract.
+
+## What is implemented here
+
+`r4_operation_intake.mjs` maintains a separate private SQLite intake
+journal, not the Owner or application database. It validates the
+canonical plan, serializes active operations, reconciles *already
+consumed* authenticated provider receipts, preserves accepted scope
+across restart, retains ordered step references, and reconciles
+authoritatively verified abort/cancellation. The backup and restore
+phase sequences are separate. It deliberately has no UI, command
+dispatch, secret access, or production authentication implementation.
+The approval-evidence object (`executable:false`) cannot be consumed
+as an acceptance.
+
+The existing streaming archive functions require a real cold source
+adapter and a verified independent target adapter. They remain the
+archive mechanism, not an authorization mechanism. The independent
+provider and actual lifecycle adapters are not yet wired into this
+intake. Tests exercise only the intake protocol using an in-memory
+test authority and a temporary journal; they do not qualify the
+provider, full application restoration, or any release gate.
+
+## Qualification gate
+
+Before exposing the local operator action, implement and verify the
+missing custodian APIs above. Verify the actual Owner/stack host
+lifecycle, seven-service clean cold barrier, no alternate writers,
+space peak, source restoration and all sealed-reference restoration
+inside the allowed independent target. A complete capture alone is
+not an independently restored recovery point. No operator MFA should
+be solicited until the real entry and target are ready.
