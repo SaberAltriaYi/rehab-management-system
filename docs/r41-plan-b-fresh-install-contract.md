@@ -28,6 +28,45 @@ These plans are not runnable Compose files, trust decisions or authorization.
 
 ## Missing input and accountable maintenance role
 
+### C10 HEP database qualification (current candidate)
+
+C10 replaces C8 for the independent installation phase, not for daily
+use. The packaged entry creates the review-only HEP database using the
+original MySQL 8.4.10 entrypoint and exact V001–V003 SQL. Native entrypoint
+logs show each script executed once. Authenticated TCP readback verifies
+rehab_hep, 26 empty tables, 26 primary keys, 16 unique constraints, and two
+enforced CHECK constraints. Restart through the same operation retained
+the same container, volume, server UUID and complete receipt. The review
+operation was then cleaned; no application or clinical record was created.
+The earlier C9 check comparison failed on MySQL's literal rendering;
+C10 accepts the exact known rendering without changing case or SQL.
+
+The C10 `receive-core` entry accepts a separate maintainer delivery
+directory containing `desktop-bootstrap.sql`, `maintainer-receipt.json`,
+`build.log`, `import.log`, and `schema-verification.json`. The receipt
+schema is `rehab.r41.core-maintainer-delivery/1`; the fields and
+attachment digest names are defined by
+`desktop/scripts/r41_core_bootstrap_intake.py`. Supply the bootstrap and
+receipt SHA-256 pins independently from the authorized maintainer.
+The intake checks source revision, manifest, attachment identities and
+metadata, then binds the receipt to the actual review operation and
+candidate. It does not confer import or genesis authority. Four
+metadata-only rejection tests from byte-identical C9 are retained;
+positive receipt, provenance authentication, actual Core import and
+database readback remain unverified. There is no approved Core import
+executor in C10. The service startup and Owner admission flags remain
+false; no V2 guard is changed.
+
+After an authorized delivery arrives, create a fresh review operation
+with the verified C10 or reconciled successor, then use the packaged
+`receive-core --core-delivery <absolute-directory>
+--core-bootstrap-sha256 <independent-pin>
+--core-receipt-sha256 <independent-pin>` action with the same kit,
+manifest pin and review mode. Do not repeat the completed HEP-only
+qualification just to generate evidence. Actual import must wait for the
+authorized implementation and provenance qualification. The original
+denied migration execution must not be retried.
+
 ### C8 executed preparation entry
 
 C8 supersedes C7 as the local preparation-phase kit only. All application
