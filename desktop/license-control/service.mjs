@@ -149,9 +149,11 @@ function ownerTotpUri(username, secret) {
 }
 
 export class OwnerLicensingService {
-  constructor(store, vault) {
+  constructor(store, vault, {coreTransport=null} = {}) {
     this.store = store
     this.vault = vault
+    this.detachedCore = coreTransport !== null
+    this.coreTransport = coreTransport ?? ((...args)=>fetch(...args))
     this.v6Maintenance = V6MaintenancePolicy.fromEnvironment()
     this.provisioning = {
       // Configuring an HTTPS URL does not approve tenant provisioning.
@@ -167,7 +169,7 @@ export class OwnerLicensingService {
     this.activationMail = activationMailConfig()
     // Independent opt-in machine channel; never inherit the provisioning
     // credential or deploy this feature merely by serving the HTML assets.
-    this.permissionBridge = new OwnerPermissionBridge()
+    this.permissionBridge = new OwnerPermissionBridge({transport:this.coreTransport})
   }
   get db() { return this.store.db }
   get hasOwner() { return Boolean(this.db.prepare('SELECT id FROM owner_identity WHERE id = 1').get()) }
@@ -568,7 +570,7 @@ export class OwnerLicensingService {
       message += ' 错误代码：' + String(app.provisioning_error || 'REQUIRES_REVIEW').slice(0, 80)
     }
     let loginUrl = null
-    if (app.provisioning_status === 'ACTIVE' && this.provisioning.baseUrl &&
+    if (!this.detachedCore && app.provisioning_status === 'ACTIVE' && this.provisioning.baseUrl &&
         secureProvisioningOrigin(this.provisioning.baseUrl)) {
       loginUrl = new URL('/login', this.provisioning.baseUrl).toString()
     }
@@ -842,7 +844,7 @@ export class OwnerLicensingService {
   }
 
   async #readProvisioning(app, policy) {
-    const response = await fetch(`${this.provisioning.baseUrl}/admin-api/system/saas/internal/provisioning/readback`, {
+    const response = await this.coreTransport(`${this.provisioning.baseUrl}/admin-api/system/saas/internal/provisioning/readback`, {
       method: 'POST', redirect: 'error', cache: 'no-store',
       headers: { 'content-type': 'application/json', 'x-rehab-provisioning-token': this.provisioning.token },
       body: JSON.stringify({ idempotencyKey: app.id, tenantUuid: app.tenant_uuid,
@@ -909,7 +911,7 @@ export class OwnerLicensingService {
       adminUsername: username,
       adminPassword: password
     }
-    return fetch(`${this.provisioning.baseUrl}/admin-api/system/saas/internal/provisioning`, {
+    return this.coreTransport(`${this.provisioning.baseUrl}/admin-api/system/saas/internal/provisioning`, {
       method: 'POST', redirect: 'error', cache: 'no-store',
       headers: { 'content-type': 'application/json', 'x-rehab-provisioning-token': this.provisioning.token },
       body: JSON.stringify(body), signal: controller.signal
@@ -1138,8 +1140,8 @@ export class OwnerLicensingService {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.provisioning.timeoutMs)
     try {
-      const response = await fetch(`${this.provisioning.baseUrl}/admin-api/system/saas/internal/entitlements/sync`, {
-        method: 'POST', signal: controller.signal,
+      const response = await this.coreTransport(`${this.provisioning.baseUrl}/admin-api/system/saas/internal/entitlements/sync`, {
+        method: 'POST', redirect: 'error', signal: controller.signal,
         headers: {
           'content-type': 'application/json',
           'x-rehab-provisioning-token': this.provisioning.token

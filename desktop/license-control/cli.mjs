@@ -9,6 +9,7 @@ import { SecretVault } from './security.mjs'
 import { OwnerLicensingService } from './service.mjs'
 import { createOwnerControlServer } from './http.mjs'
 import { localDockerReadbackFromEnvironment } from './maintenance-local-docker-readback.mjs'
+import { detachedCoreTransportFromEnvironment } from './r4-detached-core-transport.mjs'
 
 function requiredEnv(name) {
   const value = process.env[name]
@@ -26,8 +27,9 @@ function setup() {
     throw new Error('Invalid owner vault encryption key')
   }
   const file = resolve(requiredEnv('REHAB_OWNER_DB_PATH'))
+  const coreTransport=detachedCoreTransportFromEnvironment()
   const store = new OwnerLicenseStore(file)
-  return { store, service: new OwnerLicensingService(store, new SecretVault(key)) }
+  return { store, service: new OwnerLicensingService(store, new SecretVault(key),{coreTransport}) }
 }
 
 function readHidden(label) {

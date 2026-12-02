@@ -33,9 +33,10 @@ function proof(s, app, actor, nowMs) {
 }
 function scope(app) { return {idempotencyKey:app.id,tenantUuid:app.tenant_uuid,ruleVersion:'RULE_A_V1'} }
 async function machine(s, path, body) {
-  const r = await fetch(`${s.provisioning.baseUrl}/admin-api/system/saas/internal/rule-a/${path}`, {
+  const r = await s.coreTransport(`${s.provisioning.baseUrl}/admin-api/system/saas/internal/rule-a/${path}`, {
     method:'POST',redirect:'error',cache:'no-store',headers:{'content-type':'application/json',
-      'x-rehab-provisioning-token':s.provisioning.token},body:JSON.stringify(body),
+      'x-rehab-provisioning-token':s.provisioning.token,
+      'x-rehab-request-id':body.idempotencyKey},body:JSON.stringify(body),
     signal:AbortSignal.timeout(s.provisioning.timeoutMs)})
   const envelope=await r.json().catch(()=>({}))
   if(!r.ok || envelope.code!==0 || !envelope.data || envelope.data.tenant_uuid!==body.tenantUuid) fail('CORE_RULE_A_REQUIRES_REVIEW')
