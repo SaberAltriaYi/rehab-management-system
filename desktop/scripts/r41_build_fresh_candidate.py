@@ -1,4 +1,4 @@
-"""Build local C9 HEP DB phase kit from exact C8 bytes, without SQL execution."""
+"""Build local C10 HEP DB phase kit from exact C9 bytes, without SQL execution."""
 from __future__ import annotations
 import argparse
 import json
@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from datetime import datetime
 from r41_stage_kit import check, sha256, verify_kit
-from r41_fresh_install import C8_PIN, STAGE_PIN
+from r41_fresh_install import C9_PIN, STAGE_PIN
 
 
 def write(path, doc):
@@ -16,8 +16,8 @@ def write(path, doc):
 
 
 def build(parent, inputs, output):
-    m, _ = verify_kit(parent, C8_PIN)
-    check(m["candidateId"] == "R4.1-20261202-C8" and
+    m, _ = verify_kit(parent, C9_PIN)
+    check(m["candidateId"] == "R4.1-20261203-C9" and
           sha256(inputs / "fresh-inputs.json") == STAGE_PIN, "C8_PARENT_INPUT_MISMATCH")
     stage = json.loads((inputs / "fresh-inputs.json").read_text())
     check(all(sha256(inputs / name) == digest for name, digest in stage["stagedFiles"].items()),
@@ -41,9 +41,9 @@ def build(parent, inputs, output):
             shutil.copyfile(src, dst)
             sources[str(src.relative_to(repo))] = {"runtimePath": "installer/" + n,
                                                    "sha256": sha256(dst)}
-        m.update(candidateId="R4.1-20261203-C9", status="HEP_DB_PHASE_NOT_READY",
+        m.update(candidateId="R4.1-20261203-C10", status="HEP_DB_PHASE_NOT_READY",
                  createdAt=datetime.now().astimezone().isoformat())
-        m["parentCandidate"] = {"id": "R4.1-20261202-C8", "manifestSha256": C8_PIN}
+        m["parentCandidate"] = {"id": "R4.1-20261203-C9", "manifestSha256": C9_PIN}
         integration = {"candidateId": m["candidateId"], "sourceRevision": rev,
                        "parentCandidate": m["parentCandidate"],
                        "parentSourceIntegrationSha256": sha256(parent / "source-integration.json"),
@@ -52,7 +52,7 @@ def build(parent, inputs, output):
                        "releaseReady": False}
         write(kit / "source-integration.json", integration)
         m["sourceIntegration"].update(deliveryRevision=rev,
-            parentDeliveryRevision="49362beeb9a5c0d6ad9ed2f7f40deb0563e1a2ac",
+            parentDeliveryRevision="b1eb2693053934561232fa8061b47243b3effe79",
             sourceDeltaFiles=len(sources), sourceIntegrationSha256=sha256(kit / "source-integration.json"),
             scope="C8 application runtime unchanged; HEP database phase and Core intake", gateVerified=False)
         m["installKit"].update(freshInstallerPhase="HEP_DB_ONLY",
@@ -62,7 +62,7 @@ def build(parent, inputs, output):
         m["recovery"]["scope"] = "Plan B old recovery not applicable; new data recovery not qualified"
         m["installationVerified"] = False
         (kit / "INSTALLATION-STATUS.md").write_text(
-            "# C9 — HEP DB phase only, NOT READY\n\n"
+            "# C10 — HEP DB phase only, NOT READY\n\n"
             "C8 applications and image archive unchanged. Actual review HEP DB initialization "
             "can stop at WAITING_CORE_BOOTSTRAP. The Core 001–050 authorized artifact, "
             "full installer, Owner enrollment, V2 admission, new-data recovery and all "
@@ -71,7 +71,7 @@ def build(parent, inputs, output):
         rows = {p.relative_to(kit).as_posix(): sha256(p) for p in sorted(kit.rglob("*"))
                 if p.is_file() and p.relative_to(kit).as_posix() not in excluded}
         (kit / "PAYLOAD-SHA256SUMS").write_text("".join(h + "  " + n + "\n" for n,h in rows.items()))
-        m["artifactInventory"].update(scope="C9 HEP DB kit excluding outer manifest/inventory",
+        m["artifactInventory"].update(scope="C10 HEP DB kit excluding outer manifest/inventory",
                                       files=len(rows), sha256=sha256(kit / "PAYLOAD-SHA256SUMS"))
         write(kit / "release-manifest.json", m)
         pin = sha256(kit / "release-manifest.json")

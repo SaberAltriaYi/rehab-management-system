@@ -30,6 +30,7 @@ MIN_FREE = 8 * 1024**3
 SCHEMA = "rehab.r41.install-journal/1"
 PARENT_PIN = "fa6d7659d54470710f50c448f35df1b67da970afa2812e5707337269e7f14ec0"
 C8_PIN = "556e51fd9ff37304b18d21a31fd52410894777a403db7eb4394c10094d96ddf5"
+C9_PIN = "613328831d78f5670aa445431dd7a2ebbad30b14fb038c2539bd5c18de1bccbc"
 STAGE_PIN = "19979ecb3924ce81966aa0cbe264dfe6157ab32aabcf4d61a76c5efeb3dbba9f"
 
 
@@ -71,8 +72,8 @@ def load_inputs(kit, stage, mode, candidate_pin):
           "INSTALL_PARENT_PIN_MISMATCH")
     m = json.loads(member(stage, "release-manifest.json").read_text())
     candidate, _ = verify_kit(kit, candidate_pin)
-    check(candidate["candidateId"] == "R4.1-20261203-C9" and
-          candidate["parentCandidate"] == {"id": "R4.1-20261202-C8", "manifestSha256": C8_PIN}
+    check(candidate["candidateId"] == "R4.1-20261203-C10" and
+          candidate["parentCandidate"] == {"id": "R4.1-20261203-C9", "manifestSha256": C9_PIN}
           and candidate["releaseReady"] is False
           and candidate["installKit"]["freshInstallerPhase"] == "HEP_DB_ONLY",
           "INSTALL_CANDIDATE_SCOPE")
@@ -251,6 +252,8 @@ class Installer:
             check(old["candidateId"] == "R4.1-20261202-C7", "INSTALL_CLOSED_CANDIDATE")
         elif old.get("manifestSha256") == C8_PIN:
             check(old["candidateId"] == "R4.1-20261202-C8", "INSTALL_CLOSED_CANDIDATE")
+        elif old.get("manifestSha256") == C9_PIN:
+            check(old["candidateId"] == "R4.1-20261203-C9", "INSTALL_CLOSED_CANDIDATE")
         else:
             check(old.get("manifestSha256") == self.candidate_pin and
                   old.get("candidateId") == self.plan["candidateId"],

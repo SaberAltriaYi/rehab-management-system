@@ -22,7 +22,7 @@ def expected_schema(init):
             for key, cols in re.findall(r"UNIQUE KEY (\w+)\s*\(([^)]+)\)", body):
                 unique[(table, key)] = ",".join(c.strip() for c in cols.split(","))
             for key, expr in re.findall(r"CONSTRAINT (\w+) CHECK \(([^)]+)\)", body):
-                checks[(table, key)] = re.sub(r"[\s`()]", "", expr).lower()
+                checks[(table, key)] = re.sub(r"[\s`()]", "", expr)
     check(len(tables) == 26 and len(set(tables)) == len(tables)
           and len(checks) == 2 and unique.get(("hep_sync_log","uq_sync_event")) ==
           "tenant_id,external_system,direction,event_id", "HEP_SCHEMA_SOURCE_SHAPE")
@@ -139,9 +139,12 @@ def initialize(i):
     observed={(t,k):c for t,k,c in (l.split("\t") for l in index_rows.splitlines())}
     check(observed==unique,"HEP_DB_UNIQUE_CONSTRAINTS")
     crows=query(i,"SELECT t.TABLE_NAME,t.CONSTRAINT_NAME,c.CHECK_CLAUSE,t.ENFORCED FROM information_schema.TABLE_CONSTRAINTS t JOIN information_schema.CHECK_CONSTRAINTS c ON c.CONSTRAINT_SCHEMA=t.CONSTRAINT_SCHEMA AND c.CONSTRAINT_NAME=t.CONSTRAINT_NAME WHERE t.CONSTRAINT_SCHEMA=DATABASE() AND t.CONSTRAINT_TYPE='CHECK'")
-    cactual={(t,k):re.sub(r"[\s`()]","",expr).lower() for t,k,expr,enforced in (l.split("\t") for l in crows.splitlines()) if enforced=="YES"}
-    # MySQL adds a character-set introducer to string literals.
-    cactual={k:re.sub(r"_[a-z0-9]+(?=')","",v) for k,v in cactual.items()}
+    cactual={(t,k):re.sub(r"[\s`()]", "",expr) for t,k,expr,enforced in (l.split("\t") for l in crows.splitlines()) if enforced=="YES"}
+    # Accept only the exact observed rendering of the known literal.
+    # Preserve case (the registry has a binary collation).
+    k=("hep_rule_a_tenant_registry","ck_rule_a_prepared")
+    if cactual.get(k) in ("state=_latin1'PREPARED'",r"state=_latin1\'PREPARED\'"):
+        cactual[k]="state='PREPARED'"
     check(cactual==checks,"HEP_DB_CHECK_CONSTRAINTS")
     pk=query(i,"SELECT COUNT(DISTINCT TABLE_NAME) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='PRIMARY KEY'")
     check(int(pk)==len(tables),"HEP_DB_PRIMARY_KEYS")
