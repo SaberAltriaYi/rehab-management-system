@@ -1,0 +1,25 @@
+{
+  "candidateId": "R4.1-20261202-C7",
+  "sourceRevision": "e04ddeaa47861115c1474e7f70a807bc3dea6db7",
+  "parentCandidate": {
+    "id": "R4.1-20261202-C6",
+    "manifestSha256": "b2594e91426bb88bbb5aeb68735435aaa51589a4b9ef42e3510d1a4b375e1793"
+  },
+  "parentSourceIntegrationSha256": "f0d7c6cac806725671d96c7a4657548e393d95f5679f44c729d0487a1899c85f",
+  "ownerDelta": {
+    "desktop/license-control/cli.mjs": {
+      "runtimePath": "owner-runtime/owner/cli.mjs",
+      "sha256": "772a817941f9f63f1eb6ad4b5b0bb43d6a37263504ca49d4de241bb22127955d"
+    },
+    "desktop/license-control/security.mjs": {
+      "runtimePath": "owner-runtime/owner/security.mjs",
+      "sha256": "fb963fe822fefd84bb138836b8dc80b1f75b6b3dec1a06dcdfc9e83e7920b5da"
+    }
+  },
+  "qualificationHarness": {
+    "path": "desktop/scripts/recovery/r4_fixture_material_qualification.py",
+    "sha256": "930580b7ae59ca4731703504596f322febe69479860140498ce328747be1e1ad"
+  },
+  "qualification": "pending actual test",
+  "releaseReady": false
+}
