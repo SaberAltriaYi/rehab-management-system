@@ -33,8 +33,8 @@ test('fresh original MFA, exact plan, durable single acceptance and independent 
     const trustedIssuer=service.rotateKey({token:login.token,nowMs:earlier})
     service.logout(login.token,earlier)
     const p=makePlan(), opts={preparedPlan:p,trustedIssuer}
-    ledger=new ProtectedAcceptanceLedger(journalDir,{...opts,readOnly:false})
     intake=new RecoveryOperationIntake(journalDir)
+    ledger=new ProtectedAcceptanceLedger(journalDir,{...opts,readOnly:false})
     const args={service,operationId:p.operationId,planDigest:backupPlanDigest(p),
       confirmation:p.action,username,password,totp:totpAt(mfaSecret,Math.floor(Date.now()/30000))}
     await assert.rejects(ledger.authorize(args),/NOT_PREPARED/)
@@ -57,10 +57,10 @@ test('fresh original MFA, exact plan, durable single acceptance and independent 
     const second=new ProtectedAcceptanceLedger(journalDir,{preparedPlan:other,trustedIssuer,readOnly:false})
     try {
       await assert.rejects(second.authorize({...args,operationId:other.operationId,
-        planDigest:backupPlanDigest(other),confirmation:other.action}),/PLAN_CONFLICT/)
+        planDigest:backupPlanDigest(other),confirmation:other.action}),/NOT_PREPARED/)
     } finally {second.close()}
     assert.equal(store.verifyAuditChain(),true)
-    assert.equal(statSync(join(journalDir,'protected-acceptance.sqlite')).mode&0o077,0)
+    assert.equal(statSync(join(journalDir,'operation-intake.sqlite')).mode&0o077,0)
     store.close();store=null
     ledger.close();ledger=null
     intake.close();intake=null
@@ -87,8 +87,8 @@ test('fresh original MFA, exact plan, durable single acceptance and independent 
     assert.throws(()=>ledger.readAccepted(hex(16)),/OPERATION_MISMATCH/)
     ledger.close();ledger=null
     // Verify that a modified stored receipt cannot be reconciled.
-    const db=new DatabaseSync(join(journalDir,'protected-acceptance.sqlite'))
-    db.prepare('UPDATE acceptance SET receipt_json=?').run(JSON.stringify({...accepted,acceptanceId:hex(16)}));db.close()
+    const db=new DatabaseSync(join(journalDir,'operation-intake.sqlite'))
+    db.prepare('UPDATE protected_acceptances SET receipt_json=? WHERE operation_id=?').run(JSON.stringify({...accepted,acceptanceId:hex(16)}),p.operationId);db.close()
     ledger=new ProtectedAcceptanceLedger(journalDir,opts)
     assert.throws(()=>ledger.readAccepted(p.operationId),/SIGNATURE_INVALID/)
     console.log(JSON.stringify({operationId:p.operationId,childPid:result.pid,distinctProcess:true,

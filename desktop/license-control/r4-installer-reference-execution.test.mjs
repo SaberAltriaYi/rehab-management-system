@@ -1,0 +1,361 @@
+// Isolated real encrypted archive/readback qualification. No production
+// containers, credentials, Keychain, policy mutation, or clinical fixtures.
+// The fixture's step authority is NOT a production lifecycle provider.
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {createHash,createPrivateKey,createPublicKey,generateKeyPairSync,randomBytes,sign,verify,X509Certificate} from 'node:crypto'
+import {fork,execFileSync} from 'node:child_process'
+import {mkdtemp,realpath,mkdir,readFile,writeFile,open,lstat,readdir,rm,stat} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join,dirname,basename} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {createServer,get} from 'node:https'
+import {OwnerLicenseStore} from './store.mjs'
+import {OwnerLicensingService} from './service.mjs'
+import {SecretVault,totpAt} from './security.mjs'
+import {backupPlanDigest} from './r4-backup-approval.mjs'
+import {ProtectedAcceptanceLedger} from './r4-protected-acceptance.mjs'
+import {RecoveryOperationIntake} from '../scripts/recovery/r4_operation_intake.mjs'
+import {InstallerReferenceFixtureCustodian} from './r4-installer-reference-custodian.mjs'
+
+const FILE=fileURLToPath(import.meta.url), SOURCE='r8-r4-clean-20261127', PROJECT='rehab-r8-r4-clean-20261127'
+const TARGET='rehab-r41-restore-review-20261201'
+const sha=b=>createHash('sha256').update(b).digest('hex')
+const hex=n=>randomBytes(n).toString('hex')
+const pem=k=>k.export({type:k.type==='private'?'pkcs8':'spki',format:'pem'})
+const domain=r=>Buffer.from('R4-INSTALLER-FIXTURE-STEP/1\n'+JSON.stringify(r))
+const pathOf=(root,kind,n)=>kind==='source'?join(root,SOURCE,n):join(root,TARGET,'private-references-not-runnable',n)
+const absent=async p=>{try{await lstat(p);return false}catch(e){if(e.code==='ENOENT')return true;throw e}}
+async function checkRoot(root){
+  const s=await lstat(root)
+  assert.equal(await realpath(root),root)
+  assert.equal(dirname(root),await realpath(tmpdir()))
+  assert.match(basename(root),/^r4-installer-reference-qa-[A-Za-z0-9]+$/)
+  assert.ok(s.isDirectory() && s.uid===process.getuid() && (s.mode&0o077)===0)
+}
+async function put(p,data){await writeFile(p,data,{flag:'wx',mode:0o600})}
+function run(exe,args,opts={}){
+  try{return execFileSync(exe,args,{stdio:['pipe','pipe','pipe'],timeout:20000,...opts})}
+  catch{throw Error('FIXTURE_TOOL_FAILED:'+basename(exe))}
+}
+async function fixture(root){
+  const rt=join(root,SOURCE),pr=join(root,'protected',PROJECT),journal=join(root,'operation-journal')
+  for(const p of [rt,pr,journal,join(rt,'tls'),join(rt,'core-key'),join(rt,'policy'),join(rt,'trust'),join(rt,'owner-data')])
+    await mkdir(p,{recursive:true,mode:0o700})
+  const ca=join(rt,'tls/ca.crt'),leaf=join(rt,'tls/server.crt')
+  const cakey=join(pr,'ca-private.pem'),leafkey=join(rt,'tls/server.key')
+  const cnf=join(root,'ca-fixture.cnf'), ext=join(root,'leaf-fixture.ext'),csr=join(root,'leaf-fixture.csr')
+  await put(cnf,'[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ca_ext\n[dn]\nCN=R4 isolated fixture CA\n[ca_ext]\nbasicConstraints=critical,CA:true\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n')
+  await put(ext,'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1,DNS:localhost\n')
+  run('/usr/bin/openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','2','-keyout',cakey,'-out',ca,'-config',cnf])
+  run('/usr/bin/openssl',['req','-new','-newkey','rsa:2048','-nodes','-subj','/CN=localhost','-keyout',leafkey,'-out',csr])
+  run('/usr/bin/openssl',['x509','-req','-in',csr,'-CA',ca,'-CAkey',cakey,'-set_serial','1','-days','2','-extfile',ext,'-out',leaf])
+  const jwt=generateKeyPairSync('rsa',{modulusLength:2048}), v1=generateKeyPairSync('ed25519')
+  await put(join(rt,'core-key/jwt.pem'),pem(jwt.privateKey))
+  await put(join(pr,'maintenance-private.pem'),pem(v1.privateKey))
+  await put(join(rt,'policy/public.pem'),pem(v1.publicKey))
+  const policy=Buffer.from(JSON.stringify({schema:'rehab.v6.maintenance/1',window:'fixture-window',revision:7,
+    mode:'FROZEN',expires_epoch:Math.floor(Date.now()/1000)+1800,reason:'nonclinical fixture'}))
+  await put(join(rt,'policy/policy.json'),policy)
+  await put(join(rt,'policy/policy.sig'),sign(null,policy,v1.privateKey).toString('base64'))
+  const trustPassword=hex(20)
+  run('/usr/bin/keytool',['-importcert','-noprompt','-alias','r4-fixture-root','-file',ca,
+    '-keystore',join(rt,'trust/trust.p12'),'-storetype','PKCS12','-storepass:file','/dev/stdin'],
+    {input:trustPassword+'\n',env:{PATH:'/usr/bin:/bin'}})
+  for(const n of ['core','core-db','hep-db','motion','owner'])
+    await put(join(rt,n+'.env'),'FIXTURE_CONNECTION_REFERENCE='+hex(24)+'\n')
+  await put(join(rt,'hep.env'),'JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/run/r8-tls/trust.p12 -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStorePassword='+trustPassword+'\n')
+  await put(join(rt,'redis.conf'),'bind 127.0.0.1\nrequirepass '+hex(24)+'\n')
+  await put(join(rt,'nginx.conf'),'# non-runnable fixture gateway reference\n')
+  await put(join(rt,'compose.json'),JSON.stringify({name:PROJECT,services:{},volumes:{},fixtureOnly:true}))
+  return {rt,pr,journal,ca:await readFile(ca),leafFingerprint:new X509Certificate(await readFile(leaf)).fingerprint256,
+    jwtPublic:jwt.publicKey,v1Public:v1.publicKey,policy}
+}
+function processAlive(pid){
+  try{process.kill(pid,0);return true}catch(e){if(e.code==='ESRCH')return false;throw e}
+}
+async function cold(root,pid){
+  assert.equal(processAlive(pid),false)
+  const db=join(root,SOURCE,'owner-data','owner.sqlite')
+  for(const suffix of ['-wal','-shm','-journal'])assert.equal(await absent(db+suffix),true)
+}
+async function detached(root){
+  await checkRoot(root)
+  const p=join(root,TARGET)
+  if(!await absent(p)){
+    assert.equal(await realpath(p),p)
+    assert.equal((await lstat(p)).mode&0o077,0)
+  }
+}
+function spawnWorker(mode){
+  return fork(FILE,['--reference-worker',mode],{execArgv:[],stdio:['ignore','ignore','ignore','ipc'],
+    env:{PATH:process.env.PATH??'',HOME:process.env.HOME??'',TMPDIR:process.env.TMPDIR??tmpdir()}})
+}
+function invoke(mode,params){
+  return new Promise((resolve,reject)=>{
+    const child=spawnWorker(mode)
+    let reply
+    const timer=setTimeout(()=>child.kill('SIGKILL'),120000)
+    child.on('message',r=>{reply=r})
+    child.once('error',reject)
+    child.once('exit',(code,signal)=>{
+      clearTimeout(timer)
+      if(mode==='capture-interrupt'||mode==='restore-interrupt'){
+        if(code===73)resolve({exit:code,pid:child.pid})
+        else reject(Error('FIXTURE_INTERRUPT_FAILED:'+mode+':'+(reply?.error??code??signal)))
+      }else if(code===0&&reply?.ok)resolve({...reply.value,workerPid:child.pid})
+      else reject(Error('FIXTURE_WORKER_FAILED:'+mode+':'+(reply?.error??code??signal)))
+    })
+    child.send(params)
+  })
+}
+async function start(root,kind){
+  const child=spawnWorker('service')
+  return new Promise((resolve,reject)=>{
+    const t=setTimeout(()=>{child.kill('SIGKILL');reject(Error('FIXTURE_SERVICE_TIMEOUT'))},10000)
+    child.once('error',e=>{clearTimeout(t);reject(e)})
+    child.once('exit',code=>{clearTimeout(t);reject(Error('FIXTURE_SERVICE_EXIT:'+code))})
+    child.once('message',r=>{clearTimeout(t);if(r.ok)resolve({child,port:r.port,pid:child.pid})
+      else reject(Error('FIXTURE_SERVICE_FAILED:'+r.error))})
+    child.send({root,kind})
+  })
+}
+function stop(s){
+  return new Promise((resolve,reject)=>{
+    const t=setTimeout(()=>{s.child.kill('SIGKILL');reject(Error('FIXTURE_SERVICE_STOP_TIMEOUT'))},10000)
+    s.child.once('exit',(code,signal)=>{clearTimeout(t);if(code===0&&!signal)resolve()
+      else reject(Error('FIXTURE_SERVICE_NOT_CLEAN:'+code+':'+signal))})
+    s.child.kill('SIGTERM')
+  })
+}
+function authenticate(s,ca,jwtPublic,leafFingerprint){
+  return new Promise((resolve,reject)=>{
+    const req=get({hostname:'127.0.0.1',port:s.port,path:'/identity',ca,servername:'localhost',
+      rejectUnauthorized:true,timeout:5000},res=>{
+      const peer=res.socket.getPeerCertificate()
+      const chunks=[]
+      res.on('data',b=>chunks.push(b))
+      res.on('end',()=>{
+        try{
+          assert.equal(res.statusCode,200);assert.equal(peer.fingerprint256,leafFingerprint)
+          const r=JSON.parse(Buffer.concat(chunks).toString('utf8'))
+          assert.equal(r.challenge,'nonclinical-reference-challenge')
+          assert.equal(verify('RSA-SHA256',Buffer.from(r.challenge),jwtPublic,Buffer.from(r.signature,'base64')),true)
+          resolve({tlsPeerVerified:true,originalJwtSignatureVerified:true})
+        }catch(e){reject(e)}
+      })
+    })
+    req.on('error',reject);req.on('timeout',()=>req.destroy(Error('FIXTURE_HTTPS_TIMEOUT')))
+  })
+}
+
+// Test-only authenticated phase readbacks from actual fixture actions.
+// Not part of the production provider and never use these receipts for R4.
+function fixtureSteps(journal,issuer,signer,plan,accepted){
+  const pub=createPublicKey(issuer.publicKeyPem)
+  const file=phase=>join(journal,'fixture-'+plan.operationId+'-'+phase+'.json')
+  async function read(id,phase){
+    assert.equal(id,plan.operationId)
+    const r=JSON.parse((await readFile(file(phase))).toString('utf8'))
+    assert.ok(verify(null,domain(r.receipt),pub,Buffer.from(r.signature,'base64')))
+    return r.receipt
+  }
+  const provider={readStepReceipt:read,async verifyStepReceipt(r,p){
+    return backupPlanDigest(p)===backupPlanDigest(plan) &&
+      JSON.stringify(r)===JSON.stringify(await read(r.operationId,r.nextPhase))
+  }}
+  return async(expectedPhase,nextPhase,evidence)=>{
+    const receipt={operationId:plan.operationId,planDigest:backupPlanDigest(plan),
+      acceptanceId:accepted.acceptanceId,expectedPhase,nextPhase,evidenceDigest:sha(JSON.stringify(evidence))}
+    const f=await open(file(nextPhase),'wx',0o600)
+    try{await f.writeFile(JSON.stringify({receipt,signature:sign(null,domain(receipt),signer).toString('base64')}));await f.sync()}
+    finally{await f.close()}
+    const intake=new RecoveryOperationIntake(journal)
+    try{return await intake.reconcileStep({id:plan.operationId,expectedPhase,nextPhase,provider,nowMs:Date.now()})}
+    finally{intake.close()}
+  }
+}
+if(process.argv[2]==='--reference-worker'){
+  process.once('message',async p=>{
+    const mode=process.argv[3]
+    try{
+      await checkRoot(p.root)
+      if(mode==='service'){
+        assert.ok(['source','target'].includes(p.kind))
+        const src=p.kind==='source'
+        const key=await readFile(pathOf(p.root,p.kind,src?'tls/server.key':'tls-leaf-key'))
+        const cert=await readFile(pathOf(p.root,p.kind,src?'tls/server.crt':'tls-leaf-cert'))
+        const jwt=createPrivateKey(await readFile(pathOf(p.root,p.kind,src?'core-key/jwt.pem':'core-jwt-key')))
+        const server=createServer({key,cert},(req,res)=>{
+          if(req.url!=='/identity'){res.writeHead(404);res.end();return}
+          const challenge='nonclinical-reference-challenge'
+          res.end(JSON.stringify({challenge,signature:sign('RSA-SHA256',Buffer.from(challenge),jwt).toString('base64')}))
+        })
+        key.fill(0)
+        server.listen(0,'127.0.0.1',()=>process.send({ok:true,port:server.address().port}))
+        process.once('SIGTERM',()=>server.close(()=>{process.disconnect();process.exitCode=0}))
+        return
+      }
+      const c=await InstallerReferenceFixtureCustodian.open(p.root)
+      const value=mode.startsWith('capture')?await c.capture({...p,assertCold:()=>cold(p.root,p.sourcePid)}):
+        await c.restore({...p,assertDetached:()=>detached(p.root)})
+      if(mode.endsWith('-interrupt'))process.exit(73) // published, receipt intentionally lost
+      process.send({ok:true,value},()=>process.disconnect())
+    }catch(e){process.send({ok:false,error:String(e.code??e.message).slice(0,120)},()=>{
+      process.exitCode=1;process.disconnect()
+    })}
+  })
+}else{
+  test('signed fixed fixture plan -> real archive -> separate restore -> TLS/JWT readback, interrupted receipts recover', {timeout:240000},async()=>{
+    const root=await realpath(await mkdtemp(join(tmpdir(),'r4-installer-reference-qa-')))
+    let store,source,target
+    let stage='fixture'
+    try{
+      const f=await fixture(root), c=await InstallerReferenceFixtureCustodian.open(root)
+      const vault=new SecretVault(randomBytes(32)), ownerDb=join(f.rt,'owner-data','owner.sqlite')
+      store=new OwnerLicenseStore(ownerDb)
+      let service=new OwnerLicensingService(store,vault)
+      const username='fixtureowner',password='Nonclinical-Reference-Owner-Only-123!'
+      const earlier=Date.now()-120000
+      const {mfaSecret}=await service.provisionOwner({username,password,nowMs:earlier})
+      const initial=await service.login({username,password,totp:totpAt(mfaSecret,Math.floor(earlier/30000)),nowMs:earlier})
+      const issuer=service.rotateKey({token:initial.token,nowMs:earlier})
+      service.logout(initial.token,earlier)
+      const row=service.db.prepare("SELECT kid,private_encrypted FROM signing_keys WHERE status='ACTIVE'").get()
+      const signer=createPrivateKey(vault.decrypt(row.private_encrypted,'issuer-key:'+row.kid))
+      let lastStep=Math.floor(earlier/30000)
+      const credentials=()=>{
+        const nowStep=Math.floor(Date.now()/30000)
+        lastStep=Math.max(lastStep+1,nowStep-1);assert.ok(lastStep<=nowStep+1)
+        return {service,username,password,totp:totpAt(mfaSecret,lastStep)}
+      }
+      const authorization=(p,confirmation=p.action)=>({operationId:p.operationId,planDigest:backupPlanDigest(p),
+        confirmation,...credentials()})
+      // Cancel an unconsumed exact plan; the durable cancellation blocks it
+      // before intake reconciliation and frees the same deployment slot only
+      // after reconciliation. A second directory is never used.
+      stage='cancel'
+      const abandoned=(await c.prepareBackup({issuer})).plan
+      let ledger=new ProtectedAcceptanceLedger(f.journal,{preparedPlan:abandoned,trustedIssuer:issuer,readOnly:false})
+      const cancelled=await ledger.cancelPrepared(authorization(abandoned,'CANCEL_PREPARED'))
+      assert.ok(ledger.verifyCancellation(cancelled,abandoned))
+      await assert.rejects(ledger.authorize({operationId:abandoned.operationId,planDigest:backupPlanDigest(abandoned),
+        confirmation:abandoned.action,service:null}),/CANCELLED/)
+      let j=new RecoveryOperationIntake(f.journal)
+      try{
+        await assert.rejects(c.prepareBackup({issuer}),/ALREADY_ACTIVE/)
+        assert.equal((await j.reconcileCancellation(abandoned.operationId,ledger,Date.now())).phase,'PREPARED_CANCELLED')
+      }finally{j.close();ledger.close()}
+      stage='source-start'
+      source=await start(root,'source')
+      const baseline=await authenticate(source,f.ca,f.jwtPublic,f.leafFingerprint)
+      stage='backup-plan'
+      const prepared=await c.prepareBackup({issuer}),plan=prepared.plan
+      assert.equal(prepared.review.sections,20)
+      ledger=new ProtectedAcceptanceLedger(f.journal,{preparedPlan:plan,trustedIssuer:issuer,readOnly:false})
+      const passphrase=hex(32)
+      await assert.rejects(c.capture({plan,issuer,passphrase,assertCold:()=>{throw Error('COLD_NOT_REACHED')}}),
+        /NO_ACCEPTANCE/)
+      await assert.rejects(c.prepareBackup({issuer}),/ALREADY_ACTIVE/)
+      const acceptance=await ledger.authorize(authorization(plan))
+      j=new RecoveryOperationIntake(f.journal)
+      try{assert.equal((await j.reconcileAccepted(plan.operationId,ledger,Date.now())).phase,'ACCEPTED')}
+      finally{j.close();ledger.close()}
+      const step=fixtureSteps(f.journal,issuer,signer,plan,acceptance)
+      await step('ACCEPTED','COLD_BARRIER_INTENT',{sourcePid:source.pid,ownerStoreOpen:true})
+      stage='source-stop'
+      const oldPid=source.pid
+      await stop(source);source=null;store.close();store=null
+      await cold(root,oldPid)
+      await step('COLD_BARRIER_INTENT','COLD_BARRIER_HELD',{sourcePid:oldPid,exited:true,ownerSidecarsAbsent:true})
+      await step('COLD_BARRIER_HELD','ARCHIVE_INTENT',{operationId:plan.operationId,targetAbsent:true})
+      stage='archive-interrupt'
+      const backupArgs={root,plan,issuer,passphrase,sourcePid:oldPid}
+      const interrupted=await invoke('capture-interrupt',backupArgs)
+      const archive=join(f.pr,plan.operationId)
+      const manifestBefore=await readFile(join(archive,'manifest.gcm'))
+      const archived=await invoke('capture',backupArgs)
+      assert.notEqual(interrupted.pid,archived.workerPid)
+      assert.equal(archived.archiveDigest,sha(manifestBefore))
+      assert.equal(archived.sections,20)
+      assert.equal((await readdir(archive)).length,21)
+      assert.equal((await stat(join(archive,'manifest.gcm'))).mode&0o077,0)
+      assert.ok(manifestBefore.subarray(0,8).equals(Buffer.from('R4COLD02')))
+      assert.equal(archived.acceptanceId,acceptance.acceptanceId)
+      await step('ARCHIVE_INTENT','ARCHIVE_VERIFIED',archived)
+      await step('ARCHIVE_VERIFIED','SOURCE_RESUME_INTENT',{originalSourcePid:oldPid})
+      stage='source-resume'
+      store=new OwnerLicenseStore(ownerDb);service=new OwnerLicensingService(store,vault)
+      assert.deepEqual(service.trustedIssuerKeys().map(x=>x.kid),[issuer.kid])
+      source=await start(root,'source')
+      const resumed=await authenticate(source,f.ca,f.jwtPublic,f.leafFingerprint)
+      await step('SOURCE_RESUME_INTENT','SOURCE_RESUMED',{...resumed,sourcePid:source.pid,originalOwnerStore:true})
+      await step('SOURCE_RESUMED','SUCCEEDED',{archiveDigest:archived.archiveDigest,...resumed})
+      stage='restore-plan'
+      const restorePlan=await c.prepareRestore({backupPlan:plan,issuer,passphrase})
+      assert.equal(restorePlan.sourceDigest,archived.archiveDigest)
+      assert.notEqual(restorePlan.operationId,plan.operationId)
+      ledger=new ProtectedAcceptanceLedger(f.journal,{preparedPlan:restorePlan,trustedIssuer:issuer,readOnly:false})
+      const restoreAcceptance=await ledger.authorize(authorization(restorePlan))
+      assert.notEqual(restoreAcceptance.acceptanceId,acceptance.acceptanceId)
+      j=new RecoveryOperationIntake(f.journal)
+      try{await j.reconcileAccepted(restorePlan.operationId,ledger,Date.now())}finally{j.close();ledger.close()}
+      const rstep=fixtureSteps(f.journal,issuer,signer,restorePlan,restoreAcceptance)
+      await rstep('ACCEPTED','TARGET_RESERVE_INTENT',{targetAbsent:await absent(join(root,TARGET))})
+      const reserved=await c.reserveRestoreTarget({plan:restorePlan,issuer,assertDetached:()=>detached(root)})
+      assert.deepEqual(await c.reserveRestoreTarget({plan:restorePlan,issuer,assertDetached:()=>detached(root)}),reserved)
+      await rstep('TARGET_RESERVE_INTENT','TARGET_RESERVED',reserved)
+      await rstep('TARGET_RESERVED','RESTORE_INTENT',{archiveDigest:archived.archiveDigest})
+      stage='restore-interrupt'
+      await assert.rejects(c.restore({plan:{...restorePlan,targetDigest:hex(32)},backupPlan:plan,issuer,passphrase,
+        assertDetached:()=>detached(root)}),/PLAN_SCOPE/)
+      await assert.rejects(c.restore({plan:restorePlan,backupPlan:plan,issuer,passphrase:hex(32),
+        assertDetached:()=>detached(root)}))
+      assert.deepEqual(await readdir(join(root,TARGET)),['reservation.json'])
+      const restoreArgs={root,plan:restorePlan,backupPlan:plan,issuer,passphrase}
+      const restoreInterrupted=await invoke('restore-interrupt',restoreArgs)
+      const restored=await invoke('restore',restoreArgs)
+      assert.notEqual(restoreInterrupted.pid,restored.workerPid)
+      assert.equal(restored.restoredSections,20)
+      assert.equal(restored.publicIdentity.caFingerprint,new X509Certificate(f.ca).fingerprint256)
+      assert.equal(restored.publicIdentity.leafFingerprint,f.leafFingerprint)
+      assert.equal(restored.publicIdentity.jwtPublicDigest,sha(f.jwtPublic.export({type:'spki',format:'der'})))
+      assert.equal(restored.publicIdentity.v1PublicDigest,sha(f.v1Public.export({type:'spki',format:'der'})))
+      assert.equal(restored.publicIdentity.v1SignedPolicyDigest,sha(f.policy))
+      assert.equal(restored.publicIdentity.hepTrustCaFingerprint,new X509Certificate(f.ca).fingerprint256)
+      assert.equal(restored.runnable,false)
+      assert.equal(restored.acceptanceId,restoreAcceptance.acceptanceId)
+      await rstep('RESTORE_INTENT','RESTORE_VERIFIED',restored)
+      await rstep('RESTORE_VERIFIED','APPLICATION_START_INTENT',{fixtureReferenceOnly:true})
+      stage='target-service'
+      target=await start(root,'target')
+      const targetConnection=await authenticate(target,f.ca,f.jwtPublic,f.leafFingerprint)
+      assert.notEqual(target.pid,source.pid)
+      assert.notEqual(target.port,source.port)
+      await rstep('APPLICATION_START_INTENT','APPLICATION_READBACK',{...targetConnection,fixtureReferenceOnly:true})
+      await rstep('APPLICATION_READBACK','SUCCEEDED',{...targetConnection,fixtureReferenceOnly:true})
+      j=new RecoveryOperationIntake(f.journal)
+      try{
+        assert.equal(j.get(abandoned.operationId).phase,'PREPARED_CANCELLED')
+        assert.equal(j.get(plan.operationId).phase,'SUCCEEDED')
+        assert.equal(j.get(restorePlan.operationId).phase,'SUCCEEDED')
+      }finally{j.close()}
+      console.log(JSON.stringify({scope:'installer-reference-fixture',backupOperationId:plan.operationId,
+        restoreOperationId:restorePlan.operationId,cancelledOperationId:abandoned.operationId,
+        backupAcceptanceId:acceptance.acceptanceId,restoreAcceptanceId:restoreAcceptance.acceptanceId,
+        archiveDigest:archived.archiveDigest,archiveSections:20,backupReceiptLossExit:interrupted.exit,
+        restoreReceiptLossExit:restoreInterrupted.exit,backupWorkers:[interrupted.pid,archived.workerPid],
+        restoreWorkers:[restoreInterrupted.pid,restored.workerPid],sourceProcessExitedBeforeArchive:true,
+        sourcePidBefore:oldPid,sourcePidAfter:source.pid,targetPid:target.pid,
+        baseline,resumed,targetConnection,publicIdentity:restored.publicIdentity,
+        sameJournal:true,wrongTargetRejected:true,wrongRecoveryPassphraseRejected:true,
+        sourceAndTargetDistinct:true,fullR4RecoveryVerified:false,clinicalBusinessReadback:false}))
+    }catch(e){throw Error('FIXTURE_STAGE:'+stage+':'+String(e.code??e.message).slice(0,200))}
+    finally{
+      if(target)await stop(target)
+      if(source)await stop(source)
+      store?.close()
+      await rm(root,{recursive:true,force:true})
+    }
+  })
+}

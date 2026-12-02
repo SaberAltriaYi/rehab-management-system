@@ -116,23 +116,53 @@ separate durable acceptance/readback primitive. It requires an exact
 persisted PREPARED intent, local fresh Owner password and TOTP through the
 original service implementation, the exact action and plan digest, and
 the pinned original active Ed25519 issuer. The acceptance is signed with
-its own domain separator (not a lease or audit checkpoint); a private
-SQLite journal retains one acceptance, not any credentials. Readback is
+its own domain separator (not a lease or audit checkpoint); the private
+operation-intake.sqlite journal retains per-operation acceptances, not any credentials. Readback is
 read-only by default and verifies the stored signature against the pinned
 public key. A duplicate exact operation reads the existing receipt.
-The test uses a synthetic original Owner account and a separate process
-without the source database or vault to reconcile the actual signed
-acceptance into the intake. It does not execute backup or restore.
+Acceptance and PREPARED cancellation share the intake database and
+transaction lock. A fresh authenticated cancellation has a separate signed
+receipt; a cancelled operation cannot be accepted before reconciliation.
+An accepted operation cannot be cancelled by that PREPARED-only primitive.
+The isolated execution test uses one fixed journal for cancellation, backup
+and separately authorized restore.
 
 This primitive is not a complete provider. Its plan and issuer pins must
 come from the actual fixed, qualified installed composition, never from
-operator input or the old audit approval. The ledger does not yet
-implement authenticated cancellation, terminal lifecycle receipts,
-cross-journal coordination, protected material capture, or actual service
-control. Do not expose its authorization method as an HTTP route or
+operator input or the old audit approval. The fixture implementation is
+not deployment-wide coordination over arbitrary journal paths. Actual
+terminal lifecycle receipts and service control remain unqualified.
+Do not expose its authorization method as an HTTP route or
 operator CLI, install it in R4, or admit an actual operation until all
-these boundaries have been implemented and verified. The single-operation
-journal is deliberately not recycled at this stage.
+these boundaries have been implemented and verified.
+
+### Installer reference execution and detached topology
+
+The fixture-only r4-installer-reference-custodian.mjs implements an actual
+encrypted archive of nineteen installer-owned reference slots and one
+public-identity section. It consumes the signed intake acceptance, verifies
+the archive binding, requires separately accepted restore into a reserved
+private target, and checks TLS key/certificate pairs, JWT public identity,
+signed V1 policy, HEP trust and authenticated section bytes. The integration
+test exercises separate workers exiting after publication but before receipt,
+then resumes the same operation without replacing the archive or target.
+The source and detached TLS fixture processes prove the original public
+identities by actual connections. All identities and materials are synthetic;
+the test has no production admission, full-volume recovery, clinical
+readback or runnable restored configuration. Temporary fixtures are removed.
+
+The read-only r4_detached_compose_review.py compiles the actual installed
+R4 Compose metadata into a fixed seven-volume target topology and checks
+it with Docker Compose without resolving env files. It removes published
+ports and database initialization binds, rebinds all permitted private
+references, and rejects source mounts. It also checks nineteen fixed source
+reference slots by metadata only, the proposed canonical production journal
+location and a conservative disk-space planning budget. No runtime file
+contents or Keychain material are captured by this review. The actual peak,
+production journal provisioning and full cold lifecycle remain unverified.
+The detached Owner transport must be qualified against the detached Core
+and must never reuse the daily host loopback destination. A successful
+configuration review is not an installation or permission to start services.
 
 Before exposing the local operator action, implement and verify the
 missing custodian APIs above. Verify the actual Owner/stack host
