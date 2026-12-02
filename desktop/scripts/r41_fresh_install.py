@@ -22,11 +22,14 @@ import uuid
 sys.dont_write_bytecode = True
 from r41_stage_kit import check, member, sha256, local_docker, verify_kit
 from r41_fresh_install_inputs import NEW, HEP_NAMES, target_plan
+import r41_fresh_hep_db as hep
+import r41_core_bootstrap_intake as core_intake
 
 LABEL = "com.saber.rehab.fresh-install"
 MIN_FREE = 8 * 1024**3
 SCHEMA = "rehab.r41.install-journal/1"
 PARENT_PIN = "fa6d7659d54470710f50c448f35df1b67da970afa2812e5707337269e7f14ec0"
+C8_PIN = "556e51fd9ff37304b18d21a31fd52410894777a403db7eb4394c10094d96ddf5"
 STAGE_PIN = "19979ecb3924ce81966aa0cbe264dfe6157ab32aabcf4d61a76c5efeb3dbba9f"
 
 
@@ -68,14 +71,14 @@ def load_inputs(kit, stage, mode, candidate_pin):
           "INSTALL_PARENT_PIN_MISMATCH")
     m = json.loads(member(stage, "release-manifest.json").read_text())
     candidate, _ = verify_kit(kit, candidate_pin)
-    check(candidate["candidateId"] == "R4.1-20261202-C8" and
-          candidate["parentCandidate"] == {"id": m["candidateId"], "manifestSha256": PARENT_PIN}
+    check(candidate["candidateId"] == "R4.1-20261203-C9" and
+          candidate["parentCandidate"] == {"id": "R4.1-20261202-C8", "manifestSha256": C8_PIN}
           and candidate["releaseReady"] is False
-          and candidate["installKit"]["freshInstallerPhase"] == "PREPARE_ONLY",
+          and candidate["installKit"]["freshInstallerPhase"] == "HEP_DB_ONLY",
           "INSTALL_CANDIDATE_SCOPE")
     # The executed installer and its two dependencies are the exact bytes
     # carried in the verified candidate, not an unrelated source checkout.
-    for n in ("r41_fresh_install.py", "r41_fresh_install_inputs.py", "r41_stage_kit.py"):
+    for n in ("r41_fresh_install.py", "r41_fresh_install_inputs.py", "r41_stage_kit.py", "r41_fresh_hep_db.py", "r41_core_bootstrap_intake.py"):
         check(sha256(Path(__file__).resolve().parent / n) ==
               sha256(member(kit, "installer/" + n)), "INSTALL_EXECUTED_CODE_MISMATCH")
     check(sha256(member(kit, "image-map.json")) == data["stagedFiles"]["image-map.json"]
@@ -94,6 +97,7 @@ class Installer:
     def __init__(self, kit, stage, mode, candidate_pin, *, interrupt=False, new_review=False):
         self.plan = load_inputs(kit, stage, mode, candidate_pin)
         self.candidate_pin = candidate_pin
+        self.kit = kit
         self.new_review = new_review
         self.stage = stage
         self.root = Path(self.plan["runtime"])
@@ -102,6 +106,7 @@ class Installer:
         self.volume_names = [v["name"] for v in self.plan["volumeSlots"]]
         self.network = self.plan["network"]["name"]
         self.redis = self.project + "-redis-1"
+        self.hep_db = self.project + "-hep-db-1"
         self.interrupt = interrupt
         self.cmd, self.env = local_docker(
             "/Applications/Docker.app/Contents/Resources/bin/docker",
@@ -145,14 +150,14 @@ class Installer:
                 if mount["Type"] != "bind":
                     continue
                 src = mount["Source"].removeprefix("/host_mnt")
-                check(name == self.redis or
+                check(name in (self.redis,self.hep_db) or
                       not (Path(src) == self.root or Path(src).is_relative_to(self.root)
                            or self.root.is_relative_to(Path(src))),
                       "INSTALL_TARGET_BIND_SHARED")
 
     def check_resources(self, new=False):
         expected = {"volume": self.volume_names, "network": [self.network],
-                    "container": [self.redis]}
+                    "container": [self.redis,self.hep_db]}
         for kind, names in expected.items():
             existing = self.names(kind)
             if kind == "container":
@@ -188,19 +193,22 @@ class Installer:
                 if kind == "volume":
                     users = set(self.docker("ps", "-aq", "--no-trunc",
                                             "--filter", "volume=" + name).splitlines())
-                    check(not users or (name == self.project + "_redis" and
-                          self.redis in self.names("container") and
-                          users == {self.inspect("container", self.redis, "{{.Id}}")}),
+                    consumer = {self.project+"_redis":self.redis,
+                                self.project+"_hep-db":self.hep_db}.get(name)
+                    check(not users or (consumer and consumer in self.names("container") and
+                          users == {self.inspect("container", consumer, "{{.Id}}")}),
                           "INSTALL_VOLUME_IN_USE")
                 if kind == "network":
                     check(self.inspect(kind, name, "{{.Internal}}") == "true",
                           "INSTALL_NETWORK_NOT_INTERNAL")
                     users = set(json.loads(self.inspect(kind, name, "{{json .Containers}}")) or {})
-                    check(not users or (self.redis in self.names("container") and
-                          users == {self.inspect("container", self.redis, "{{.Id}}")}),
+                    allowed = {self.inspect("container", c, "{{.Id}}")
+                               for c in (self.redis,self.hep_db) if c in self.names("container")}
+                    check(users <= allowed,
                           "INSTALL_NETWORK_IN_USE")
                 if kind == "container":
-                    self.check_redis_topology()
+                    if name == self.redis:self.check_redis_topology()
+                    else:hep.verify_topology(self)
 
     def check_redis_topology(self):
         check(self.inspect("container", self.redis, "{{.Image}}") == self.plan["images"]["redis"]
@@ -241,6 +249,8 @@ class Installer:
         if old.get("manifestSha256") == PARENT_PIN:
             expected.pop("parentManifestSha256")
             check(old["candidateId"] == "R4.1-20261202-C7", "INSTALL_CLOSED_CANDIDATE")
+        elif old.get("manifestSha256") == C8_PIN:
+            check(old["candidateId"] == "R4.1-20261202-C8", "INSTALL_CLOSED_CANDIDATE")
         else:
             check(old.get("manifestSha256") == self.candidate_pin and
                   old.get("candidateId") == self.plan["candidateId"],
@@ -327,7 +337,8 @@ class Installer:
         self.save()
 
     def prepare(self):
-        check(self.state["phase"] in ("PREPARING", "BLOCKED_DATABASE_INPUT"),
+        check(self.state["phase"] in ("PREPARING", "BLOCKED_DATABASE_INPUT",
+              "HEP_DATABASE_INITIALIZING", "WAITING_CORE_BOOTSTRAP"),
               "INSTALL_OPERATION_CLOSED")
         self.resource("network", self.network,
                       ["network", "create", "--internal", *self.labels(), self.network])
@@ -335,8 +346,7 @@ class Installer:
               "INSTALL_NETWORK_NOT_INTERNAL")
         for v in self.volume_names:
             self.resource("volume", v, ["volume", "create", *self.labels(), v])
-        # Copy only the exact independently staged HEP inputs, never execute
-        # them or touch a Core schema. The Redis component is independent.
+        # Copy exact HEP initialization files for the official MySQL entry.
         init = self.root / "hep-init"
         init.mkdir(mode=0o700, exist_ok=True)
         private_dir(init)
@@ -390,7 +400,10 @@ class Installer:
         self.state["dockerVmFreeBytes"] = int(parts[-3]) * 1024
         check(self.state["dockerVmFreeBytes"] >= MIN_FREE, "INSTALL_VM_SPACE_LOW")
         self.state["redisHealth"] = "AUTHENTICATED_PONG"
-        self.state["phase"] = "BLOCKED_DATABASE_INPUT"
+        self.state["phase"] = "HEP_DATABASE_INITIALIZING"
+        self.save()
+        hep.initialize(self)
+        self.state["phase"] = "WAITING_CORE_BOOTSTRAP"
         self.save()
         return 3
 
@@ -404,11 +417,12 @@ class Installer:
                   self.state.get("redisConfigSha256"), "INSTALL_REDIS_CONFIG_DRIFT")
         self.state["phase"] = "CLEANUP_INTENT"
         self.save()
-        if self.redis in self.names("container"):
-            ident = self.inspect("container", self.redis, "{{.Id}}")
-            if self.inspect("container", ident, "{{.State.Running}}") == "true":
-                self.docker("stop", ident)
-            self.docker("rm", ident)
+        for name in (self.hep_db,self.redis):
+            if name in self.names("container"):
+                ident = self.inspect("container", name, "{{.Id}}")
+                if self.inspect("container", ident, "{{.State.Running}}") == "true":
+                    self.docker("stop", ident)
+                self.docker("rm", ident)
         for v in self.volume_names:
             if v in self.names("volume"):
                 check(not self.docker("ps", "-aq", "--filter", "volume=" + v),
@@ -422,6 +436,12 @@ class Installer:
             check(sha256(member(self.root, "redis.conf")) ==
                   self.state.get("redisConfigSha256"), "INSTALL_REDIS_CONFIG_DRIFT")
             config.unlink()
+        for n,h in self.state.get("hepConfigSha256",{}).items():
+            check(n in hep.config_files(self),"HEP_CONFIG_SCOPE")
+            p=self.root/n
+            if p.exists() or p.is_symlink():
+                check(sha256(member(self.root,n))==h,"HEP_CONFIG_DRIFT")
+                p.unlink()
         self.state["phase"] = "CLEANED"
         self.save()
 
@@ -433,7 +453,13 @@ class Installer:
                 "liveResources": {
                     "volumes": sorted(set(self.volume_names) & self.names("volume")),
                     "network": self.network in self.names("network"),
-                    "redis": self.redis in self.names("container")},
+                    "redis": self.redis in self.names("container"),
+                    "hepDb": self.hep_db in self.names("container")},
+                "hepDatabaseReceipt": self.state.get("hepDatabaseReceipt"),
+                "coreDeliveryReceipt": self.state.get("coreDeliveryReceipt"),
+                "coreDatabaseReady": False,
+                "applicationStartupAllowed": False,
+                "ownerBootstrapAllowed": False,
                 "redisHealth": self.state.get("redisHealth"), "installVerified": False,
                 "dockerVmFreeBytes": self.state.get("dockerVmFreeBytes"),
                 "genesisAuthorized": False, "releaseReady": False,
@@ -444,12 +470,15 @@ class Installer:
 def main():
     os.umask(0o077)
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action", choices=["prepare", "status", "cleanup"])
+    p.add_argument("action", choices=["prepare", "status", "cleanup", "receive-core"])
     p.add_argument("--kit", type=Path, required=True)
     p.add_argument("--manifest-sha256", required=True)
     p.add_argument("--mode", choices=NEW, required=True)
     p.add_argument("--review-interrupt-after-create", action="store_true")
     p.add_argument("--new-review-operation", action="store_true")
+    p.add_argument("--core-delivery", type=Path)
+    p.add_argument("--core-bootstrap-sha256")
+    p.add_argument("--core-receipt-sha256")
     a = p.parse_args()
     check(not a.review_interrupt_after_create or
           (a.action == "prepare" and a.mode == "review"), "INSTALL_INTERRUPT_SCOPE")
@@ -466,6 +495,16 @@ def main():
             rc = i.prepare()
         elif a.action == "cleanup":
             i.cleanup()
+        elif a.action == "receive-core":
+            check(i.state["phase"]=="WAITING_CORE_BOOTSTRAP" and i.state.get("hepDatabaseReceipt"),
+                  "CORE_RECEIVE_REQUIRES_HEP_READY")
+            check(a.core_delivery is not None, "CORE_DELIVERY_DIRECTORY_REQUIRED")
+            r=core_intake.receive(i.kit,a.core_delivery,a.core_bootstrap_sha256,
+                                  a.core_receipt_sha256,i.plan,i.state["operationId"])
+            check(i.state.get("coreDeliveryReceipt",r)==r,"CORE_DELIVERY_CONFLICT")
+            i.state["coreDeliveryReceipt"]=r
+            i.save()
+            rc=3
         print(json.dumps(i.summary(), indent=2))
         return rc
     finally:
