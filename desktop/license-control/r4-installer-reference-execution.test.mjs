@@ -3,7 +3,7 @@
 // The fixture's step authority is NOT a production lifecycle provider.
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {createHash,createPrivateKey,createPublicKey,generateKeyPairSync,randomBytes,sign,verify,X509Certificate} from 'node:crypto'
+import {createHash,createPrivateKey,createPublicKey,generateKeyPairSync,randomBytes,sign,verify,X509Certificate,createCipheriv,scryptSync} from 'node:crypto'
 import {fork,execFileSync} from 'node:child_process'
 import {mkdtemp,realpath,mkdir,readFile,writeFile,open,lstat,readdir,rm,stat} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -19,13 +19,14 @@ import {RecoveryOperationIntake} from '../scripts/recovery/r4_operation_intake.m
 import {InstallerReferenceFixtureCustodian} from './r4-installer-reference-custodian.mjs'
 import {fixtureMaterialInputs,FIXTURE_GATEWAY,FIXTURE_SOURCE_COMPOSE} from './r4-fixture-runtime-material.mjs'
 import {captureClosedOwnerStateAndVault,restoreDetachedOwnerStateAndVault} from './owner-state-recovery.mjs'
+import {OriginalOwnerAdmission} from './r4-original-owner-admission.mjs'
+import {createOwnerControlServer} from './http.mjs'
 
 const FILE=fileURLToPath(import.meta.url), SOURCE='r8-r4-clean-20261127', PROJECT='rehab-r8-r4-clean-20261127'
 const TARGET='rehab-r41-restore-review-20261201'
 const sha=b=>createHash('sha256').update(b).digest('hex')
 const hex=n=>randomBytes(n).toString('hex')
 const pem=k=>k.export({type:k.type==='private'?'pkcs8':'spki',format:'pem'})
-const domain=r=>Buffer.from('R4-INSTALLER-FIXTURE-STEP/1\n'+JSON.stringify(r))
 const pathOf=(root,kind,n)=>kind==='source'?join(root,SOURCE,n):join(root,TARGET,'private-references-not-runnable',n)
 const absent=async p=>{try{await lstat(p);return false}catch(e){if(e.code==='ENOENT')return true;throw e}}
 async function checkRoot(root){
@@ -150,32 +151,38 @@ function authenticate(s,ca,jwtPublic,leafFingerprint){
   })
 }
 
-// Test-only authenticated phase readbacks from actual fixture actions.
-// Not part of the production provider and never use these receipts for R4.
-function fixtureSteps(journal,issuer,signer,plan,accepted){
-  const pub=createPublicKey(issuer.publicKeyPem)
-  const file=phase=>join(journal,'fixture-'+plan.operationId+'-'+phase+'.json')
-  async function read(id,phase){
-    assert.equal(id,plan.operationId)
-    const r=JSON.parse((await readFile(file(phase))).toString('utf8'))
-    assert.ok(verify(null,domain(r.receipt),pub,Buffer.from(r.signature,'base64')))
-    return r.receipt
-  }
-  const provider={readStepReceipt:read,async verifyStepReceipt(r,p){
-    return backupPlanDigest(p)===backupPlanDigest(plan) &&
-      JSON.stringify(r)===JSON.stringify(await read(r.operationId,r.nextPhase))
-  }}
+// Use the same protected ledger for the actual fixture step observations.
+// No separate test signer/step receipt store. The observations remain
+// fixture-only and do not qualify the production lifecycle.
+function fixtureSteps(journal,ledger,plan){
   return async(expectedPhase,nextPhase,evidence)=>{
-    const receipt={operationId:plan.operationId,planDigest:backupPlanDigest(plan),
-      acceptanceId:accepted.acceptanceId,expectedPhase,nextPhase,evidenceDigest:sha(JSON.stringify(evidence))}
-    const f=await open(file(nextPhase),'wx',0o600)
-    try{await f.writeFile(JSON.stringify({receipt,signature:sign(null,domain(receipt),signer).toString('base64')}));await f.sync()}
-    finally{await f.close()}
+    await ledger.recordObservedStep({expectedPhase,nextPhase,observe:async()=>evidence})
     const intake=new RecoveryOperationIntake(journal)
-    try{return await intake.reconcileStep({id:plan.operationId,expectedPhase,nextPhase,provider,nowMs:Date.now()})}
+    try{return await intake.reconcileStep({id:plan.operationId,expectedPhase,nextPhase,provider:ledger,nowMs:Date.now()})}
     finally{intake.close()}
   }
 }
+function enrollmentEnvelope(master,passphrase){
+  const salt=randomBytes(16),nonce=randomBytes(12),key=scryptSync(passphrase,salt,32,{N:65536,r:8,p:1,maxmem:128*1024*1024})
+  const encoded=Buffer.from(master.toString('base64url'))
+  try{
+    const cipher=createCipheriv('aes-256-gcm',key,nonce)
+    cipher.setAAD(Buffer.from('rehab-r8-owner-recovery/1'))
+    const ciphertext=Buffer.concat([cipher.update(encoded),cipher.final()])
+    return {schema:'rehab-r8-owner-recovery/1',kdf:'scrypt-N65536-r8-p1',cipher:'AES-256-GCM',
+      salt:salt.toString('base64'),nonce:nonce.toString('base64'),tag:cipher.getAuthTag().toString('base64'),ciphertext:ciphertext.toString('base64')}
+  }finally{encoded.fill(0);key.fill(0)}
+}
+async function originalAuthServer(service,f){
+  const key=await readFile(join(f.rt,'tls/server.key'))
+  const cert=await readFile(join(f.rt,'tls/server.crt'))
+  let server
+  try{server=createOwnerControlServer(service,{tlsOptions:{key,cert,minVersion:'TLSv1.2'},
+    adminRecoveryEnabled:false})}finally{key.fill(0)}
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
+  return server
+}
+const closeAuth=server=>new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()))
 if(process.argv[2]==='--reference-worker'){
   process.once('message',async p=>{
     const mode=process.argv[3]
@@ -210,11 +217,14 @@ if(process.argv[2]==='--reference-worker'){
 }else{
   test('signed fixed fixture plan -> real archive -> separate restore -> runtime material and TLS/JWT readback, interrupted receipts recover', {timeout:1200000},async()=>{
     const root=await realpath(await mkdtemp(join(tmpdir(),'r4-installer-reference-qa-')))
-    let store,source,target
+    let store,source,target,authServer,backupLedger,restoreLedger
     let stage='fixture'
     try{
       const f=await fixture(root), c=await InstallerReferenceFixtureCustodian.open(root)
-      const vault=new SecretVault(randomBytes(32)), ownerDb=join(f.rt,'owner-data','owner.sqlite')
+      const master=randomBytes(32),vault=new SecretVault(master), ownerDb=join(f.rt,'owner-data','owner.sqlite')
+      const enrollmentPassphrase=hex(32)
+      try{await put(join(f.pr,'owner-vault-recovery.json'),JSON.stringify(enrollmentEnvelope(master,enrollmentPassphrase)))}
+      finally{master.fill(0)}
       store=new OwnerLicenseStore(ownerDb)
       let service=new OwnerLicensingService(store,vault)
       const username='fixtureowner',password='Nonclinical-Reference-Owner-Only-123!'
@@ -223,8 +233,6 @@ if(process.argv[2]==='--reference-worker'){
       const initial=await service.login({username,password,totp:totpAt(mfaSecret,Math.floor(earlier/30000)),nowMs:earlier})
       const issuer=service.rotateKey({token:initial.token,nowMs:earlier})
       service.logout(initial.token,earlier)
-      const row=service.db.prepare("SELECT kid,private_encrypted FROM signing_keys WHERE status='ACTIVE'").get()
-      const signer=createPrivateKey(vault.decrypt(row.private_encrypted,'issuer-key:'+row.kid))
       let lastStep=Math.floor(earlier/30000)
       const credentials=()=>{
         const nowStep=Math.floor(Date.now()/30000)
@@ -259,11 +267,19 @@ if(process.argv[2]==='--reference-worker'){
       await assert.rejects(c.capture({plan,issuer,passphrase,assertCold:()=>{throw Error('COLD_NOT_REACHED')}}),
         /NO_ACCEPTANCE/)
       await assert.rejects(c.prepareBackup({issuer}),/ALREADY_ACTIVE/)
-      const acceptance=await ledger.authorize(authorization(plan))
+      ledger.close()
+      authServer=await originalAuthServer(service,f)
+      const admission=await OriginalOwnerAdmission.forFixture(root,{port:authServer.address().port,trustedIssuer:issuer,
+        expectedLeafSha256:f.leafFingerprint.replaceAll(':','').toLowerCase()})
+      const admitted=await admission.authorize({...authorization(plan),plan,recoveryPassphrase:enrollmentPassphrase})
+      backupLedger=admitted.ledger
+      const acceptance=admitted.acceptance
+      assert.equal(admitted.scope,'fixture')
+      await closeAuth(authServer);authServer=null
       j=new RecoveryOperationIntake(f.journal)
-      try{assert.equal((await j.reconcileAccepted(plan.operationId,ledger,Date.now())).phase,'ACCEPTED')}
-      finally{j.close();ledger.close()}
-      const step=fixtureSteps(f.journal,issuer,signer,plan,acceptance)
+      try{assert.equal((await j.reconcileAccepted(plan.operationId,backupLedger,Date.now())).phase,'ACCEPTED')}
+      finally{j.close()}
+      const step=fixtureSteps(f.journal,backupLedger,plan)
       await step('ACCEPTED','COLD_BARRIER_INTENT',{sourcePid:source.pid,ownerStoreOpen:true})
       stage='source-stop'
       const oldPid=source.pid
@@ -301,16 +317,22 @@ if(process.argv[2]==='--reference-worker'){
       const resumed=await authenticate(source,f.ca,f.jwtPublic,f.leafFingerprint)
       await step('SOURCE_RESUME_INTENT','SOURCE_RESUMED',{...resumed,sourcePid:source.pid,originalOwnerStore:true})
       await step('SOURCE_RESUMED','SUCCEEDED',{archiveDigest:archived.archiveDigest,...resumed})
+      backupLedger.close();backupLedger=null
       stage='restore-plan'
       const restorePlan=await c.prepareRestore({backupPlan:plan,issuer,passphrase})
       assert.equal(restorePlan.sourceDigest,archived.archiveDigest)
       assert.notEqual(restorePlan.operationId,plan.operationId)
-      ledger=new ProtectedAcceptanceLedger(f.journal,{preparedPlan:restorePlan,trustedIssuer:issuer,readOnly:false})
-      const restoreAcceptance=await ledger.authorize(authorization(restorePlan))
+      authServer=await originalAuthServer(service,f)
+      const restoreAdmission=await OriginalOwnerAdmission.forFixture(root,{port:authServer.address().port,trustedIssuer:issuer,
+        expectedLeafSha256:f.leafFingerprint.replaceAll(':','').toLowerCase()})
+      const restoreAdmitted=await restoreAdmission.authorize({...authorization(restorePlan),plan:restorePlan,recoveryPassphrase:enrollmentPassphrase})
+      restoreLedger=restoreAdmitted.ledger
+      const restoreAcceptance=restoreAdmitted.acceptance
+      await closeAuth(authServer);authServer=null
       assert.notEqual(restoreAcceptance.acceptanceId,acceptance.acceptanceId)
       j=new RecoveryOperationIntake(f.journal)
-      try{await j.reconcileAccepted(restorePlan.operationId,ledger,Date.now())}finally{j.close();ledger.close()}
-      const rstep=fixtureSteps(f.journal,issuer,signer,restorePlan,restoreAcceptance)
+      try{await j.reconcileAccepted(restorePlan.operationId,restoreLedger,Date.now())}finally{j.close()}
+      const rstep=fixtureSteps(f.journal,restoreLedger,restorePlan)
       await rstep('ACCEPTED','TARGET_RESERVE_INTENT',{targetAbsent:await absent(join(root,TARGET))})
       const reserved=await c.reserveRestoreTarget({plan:restorePlan,issuer,assertDetached:()=>detached(root)})
       assert.deepEqual(await c.reserveRestoreTarget({plan:restorePlan,issuer,assertDetached:()=>detached(root)}),reserved)
@@ -412,13 +434,15 @@ if(process.argv[2]==='--reference-worker'){
         restoreWorkers:[restoreInterrupted.pid,restored.workerPid],sourceProcessExitedBeforeArchive:true,
         sourcePidBefore:oldPid,sourcePidAfter:source.pid,targetPid:target.pid,
         baseline,resumed,targetConnection,publicIdentity:restored.publicIdentity,
-        sameJournal:true,wrongTargetRejected:true,wrongRecoveryPassphraseRejected:true,
+        sameJournal:true,originalOwnerHttpsAdmission:true,sharedSignedStepReceiptLedger:true,wrongTargetRejected:true,wrongRecoveryPassphraseRejected:true,
         sourceAndTargetDistinct:true,materialApplication:{...applied,workerPids:[applyInterrupted.pid,applied.workerPid],
           receiptLossExit:applyInterrupted.exit,targetDriftRejected:true},
         ownerStateDigest:ownerCaptured.ownerStateDigest,ownerArchiveManifestDigest,ownerStateAndVaultRestored:true,
         actualApplications,fullR4RecoveryVerified:false,clinicalBusinessReadback:false}))
     }catch(e){throw Error('FIXTURE_STAGE:'+stage+':'+String(e.code??e.message).slice(0,200))}
     finally{
+      if(authServer)await closeAuth(authServer)
+      backupLedger?.close();restoreLedger?.close()
       if(target)await stop(target)
       if(source)await stop(source)
       store?.close()

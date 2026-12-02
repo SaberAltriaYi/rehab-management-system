@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { lstatSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { canonicalBackupPlan, backupPlanDigest } from './r4-backup-approval.mjs'
+import { recoveryTransitionAllowed } from '../scripts/recovery/r4_operation_intake.mjs'
 
 const ID = /^[a-f0-9]{32}$/
 const SCHEMA = 'rehab.r4.protected-acceptance/1'
@@ -16,6 +17,8 @@ const receiptBytes = r => Buffer.from(DOMAIN + JSON.stringify(Object.fromEntries
 const cancellationBytes = r => Buffer.from('REHAB-R4-PROTECTED-CANCELLATION-V1\n' + JSON.stringify({
   operationId:r.operationId,planDigest:r.planDigest,evidenceDigest:r.evidenceDigest,cancelledAtMs:r.cancelledAtMs
 }))
+const STEP_FIELDS=['operationId','planDigest','acceptanceId','expectedPhase','nextPhase','evidenceDigest']
+const stepBytes=r=>Buffer.from('REHAB-R4-PROTECTED-STEP-V1\n'+JSON.stringify(Object.fromEntries(STEP_FIELDS.map(k=>[k,r[k]]))))
 function privatePath(path, directory) {
   const s = lstatSync(path)
   check(realpathSync(path) === path && !s.isSymbolicLink() && s.uid === process.getuid() &&
@@ -39,6 +42,7 @@ export class ProtectedAcceptanceLedger {
   #issuer
   #plan
   #readOnly
+  #stepSigner
   constructor(directory, { preparedPlan, trustedIssuer, readOnly = true }) {
     this.#plan = canonicalBackupPlan(preparedPlan)
     check(typeof trustedIssuer?.kid === 'string' && typeof trustedIssuer.publicKeyPem === 'string',
@@ -63,9 +67,14 @@ export class ProtectedAcceptanceLedger {
       CREATE TABLE IF NOT EXISTS protected_cancellations(
         operation_id TEXT PRIMARY KEY, plan_digest TEXT NOT NULL, receipt_json TEXT NOT NULL,
         signer_kid TEXT NOT NULL, signature TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS protected_step_receipts(
+        operation_id TEXT NOT NULL, next_phase TEXT NOT NULL, plan_digest TEXT NOT NULL,
+        acceptance_id TEXT NOT NULL, receipt_json TEXT NOT NULL, signer_kid TEXT NOT NULL,
+        signature TEXT NOT NULL, PRIMARY KEY(operation_id,next_phase)
       ) STRICT;`)
   }
-  close() { this.#db.close() }
+  close() { this.#stepSigner=undefined;this.#db.close() }
   #row() { return this.#db.prepare('SELECT * FROM protected_acceptances WHERE operation_id=?').get(this.#plan.operationId) }
   #checkPrepared(now) {
     // The provider may only consume an already persisted exact intent.
@@ -101,6 +110,80 @@ export class ProtectedAcceptanceLedger {
     if (!shape(receipt, this.#plan) || backupPlanDigest(plan) !== backupPlanDigest(this.#plan)) return false
     const saved = this.#read()
     return !!saved && receiptBytes(saved).equals(receiptBytes(receipt))
+  }
+  #stepShape(r,accepted){
+    return r&&Object.keys(r).length===STEP_FIELDS.length&&STEP_FIELDS.every(k=>Object.hasOwn(r,k))&&
+      r.operationId===this.#plan.operationId&&r.planDigest===backupPlanDigest(this.#plan)&&
+      r.acceptanceId===accepted.acceptanceId&&/^[a-f0-9]{64}$/.test(r.evidenceDigest)&&
+      recoveryTransitionAllowed(this.#plan.action,r.expectedPhase,r.nextPhase)
+  }
+  readStepReceipt(id,nextPhase){
+    check(id===this.#plan.operationId,'PROTECTED_STEP_OPERATION_MISMATCH')
+    const accepted=this.#read()
+    check(accepted,'PROTECTED_STEP_NO_ACCEPTANCE')
+    const row=this.#db.prepare('SELECT * FROM protected_step_receipts WHERE operation_id=? AND next_phase=?').get(id,nextPhase)
+    if(!row)return null
+    const r=JSON.parse(row.receipt_json)
+    check(this.#stepShape(r,accepted)&&r.nextPhase===nextPhase&&row.plan_digest===r.planDigest&&
+      row.acceptance_id===accepted.acceptanceId&&row.signer_kid===this.#issuer.kid&&
+      verify(null,stepBytes(r),this.#issuer.publicKey,Buffer.from(row.signature,'base64url')),
+      'PROTECTED_STEP_SIGNATURE_INVALID')
+    return r
+  }
+  verifyStepReceipt(r,plan){
+    if(!r||backupPlanDigest(plan)!==backupPlanDigest(this.#plan)||r.operationId!==this.#plan.operationId)return false
+    const saved=this.readStepReceipt(r.operationId,r.nextPhase)
+    return !!saved&&this.#stepShape(r,this.#read())&&stepBytes(saved).equals(stepBytes(r))
+  }
+  // In-process capability only. Obtain it at authenticated admission; on
+  // restart a new custodian must authenticate the original Owner again.
+  // No caller-supplied key or signature, no remotely callable endpoint.
+  async authenticateStepCustodian({service,username,password,totp}){
+    check(!this.#readOnly&&this.#read(),'PROTECTED_STEP_NO_ACCEPTANCE')
+    const {token}=await service.login({username,password,totp,nowMs:Date.now()})
+    try{this.#stepSigner=this.#signer(service,token,Date.now())}
+    finally{await service.logout(token,Date.now())}
+  }
+  // Only a fixed, independently qualified lifecycle provider may supply
+  // this observation. This method authenticates its receipt, not the
+  // truth of a caller's asserted cold barrier or business result.
+  async recordObservedStep({expectedPhase,nextPhase,observe}){
+    check(!this.#readOnly&&this.#stepSigner&&typeof observe==='function','PROTECTED_STEP_CUSTODIAN_REQUIRED')
+    const plan=this.#plan,accepted=this.#read()
+    check(accepted&&recoveryTransitionAllowed(plan.action,expectedPhase,nextPhase),'PROTECTED_STEP_ORDER')
+    const state=()=>this.#db.prepare('SELECT plan_digest,phase,acceptance_id,acceptance_json FROM operations WHERE operation_id=?').get(plan.operationId)
+    const assertState=()=>{
+      const r=state()
+      check(r?.phase===expectedPhase&&r.plan_digest===backupPlanDigest(plan)&&
+        r.acceptance_id===accepted.acceptanceId&&receiptBytes(JSON.parse(r.acceptance_json)).equals(receiptBytes(accepted)),
+        'PROTECTED_STEP_PHASE_CONFLICT')
+    }
+    const existing=this.readStepReceipt(plan.operationId,nextPhase)
+    if(existing){
+      const current=state()
+      check(current?.acceptance_id===accepted.acceptanceId&&
+        [expectedPhase,nextPhase].includes(current.phase),'PROTECTED_STEP_PHASE_CONFLICT')
+      return existing
+    }
+    assertState()
+    const observed=await observe()
+    check(observed&&Object.getPrototypeOf(observed)===Object.prototype,'PROTECTED_STEP_OBSERVATION_REQUIRED')
+    const r={operationId:plan.operationId,planDigest:backupPlanDigest(plan),acceptanceId:accepted.acceptanceId,
+      expectedPhase,nextPhase,evidenceDigest:createHash('sha256').update(JSON.stringify(observed)).digest('hex')}
+    const signature=sign(null,stepBytes(r),this.#stepSigner)
+    this.#db.exec('BEGIN IMMEDIATE')
+    try{
+      const saved=this.readStepReceipt(plan.operationId,nextPhase)
+      if(saved){
+        check(stepBytes(saved).equals(stepBytes(r)),'PROTECTED_STEP_OBSERVATION_CONFLICT')
+        this.#db.exec('COMMIT');return saved
+      }
+      assertState()
+      this.#db.prepare('INSERT INTO protected_step_receipts VALUES(?,?,?,?,?,?,?)').run(
+        r.operationId,r.nextPhase,r.planDigest,r.acceptanceId,JSON.stringify(r),this.#issuer.kid,signature.toString('base64url'))
+      this.#db.exec('COMMIT')
+      return r
+    }catch(e){this.#db.exec('ROLLBACK');throw e}
   }
   #signer(service,token,now) {
     service.requireStrongOwner(token,now)
@@ -157,7 +240,7 @@ export class ProtectedAcceptanceLedger {
         this.#db.exec('COMMIT')
         return previous??r
       }catch(e){this.#db.exec('ROLLBACK');throw e}
-    }finally{service.logout(token,Date.now())}
+    }finally{await service.logout(token,Date.now())}
   }
 
   // Only a local custodian already holding the original service/vault may
@@ -197,10 +280,11 @@ export class ProtectedAcceptanceLedger {
             .run(operationId,planDigest,JSON.stringify(receipt),this.#issuer.kid,signature.toString('base64url'))
         }
         this.#db.exec('COMMIT')
+        this.#stepSigner=signer
         return receipt
       } catch (e) { this.#db.exec('ROLLBACK'); throw e }
     } finally {
-      service.logout(token,Date.now())
+      await service.logout(token,Date.now())
     }
   }
 }

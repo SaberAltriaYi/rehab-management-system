@@ -61,6 +61,15 @@ test('fresh original MFA, exact plan, durable single acceptance and independent 
     } finally {second.close()}
     assert.equal(store.verifyAuditChain(),true)
     assert.equal(statSync(join(journalDir,'operation-intake.sqlite')).mode&0o077,0)
+    await intake.reconcileAccepted(p.operationId,ledger,Date.now())
+    await assert.rejects(ledger.recordObservedStep({expectedPhase:'ACCEPTED',nextPhase:'ARCHIVE_VERIFIED',
+      observe:async()=>({})}),/PROTECTED_STEP_ORDER/)
+    const receipt=await ledger.recordObservedStep({expectedPhase:'ACCEPTED',nextPhase:'COLD_BARRIER_INTENT',
+      observe:async()=>({scope:'synthetic',initialStatePinned:true})})
+    assert.equal(ledger.verifyStepReceipt(receipt,p),true)
+    assert.equal(ledger.verifyStepReceipt({...receipt,evidenceDigest:hex(32)},p),false)
+    // Deliberately lose the intake reconciliation after receipt publication.
+    assert.equal(intake.get(p.operationId).phase,'ACCEPTED')
     store.close();store=null
     ledger.close();ledger=null
     intake.close();intake=null
@@ -74,20 +83,28 @@ test('fresh original MFA, exact plan, durable single acceptance and independent 
       const opts=JSON.parse(raw),id=opts.preparedPlan.operationId
       const provider=new ProtectedAcceptanceLedger(directory,opts)
       const intake=new RecoveryOperationIntake(directory)
-      const result=await intake.reconcileAccepted(id,provider,opts.preparedPlan.expiresAtMs+1)
+      await intake.reconcileAccepted(id,provider,opts.preparedPlan.expiresAtMs+1)
+      const result=await intake.reconcileStep({id,expectedPhase:'ACCEPTED',nextPhase:'COLD_BARRIER_INTENT',
+        provider,nowMs:opts.preparedPlan.expiresAtMs+1})
       console.log(JSON.stringify({pid:process.pid,phase:result.phase,acceptance:result.acceptance}))
       intake.close();provider.close()
     `,journalDir,JSON.stringify(opts)],{encoding:'utf8',env:{PATH:process.env.PATH,TMPDIR:process.env.TMPDIR??'/tmp'}})
     const result=JSON.parse(child)
     assert.notEqual(result.pid,process.pid)
-    assert.equal(result.phase,'ACCEPTED')
+    assert.equal(result.phase,'COLD_BARRIER_INTENT')
     assert.deepEqual(result.acceptance,accepted)
     ledger=new ProtectedAcceptanceLedger(journalDir,opts)
     await assert.rejects(ledger.authorize(args),/READ_ONLY/)
+    await assert.rejects(ledger.recordObservedStep({expectedPhase:'COLD_BARRIER_INTENT',
+      nextPhase:'COLD_BARRIER_HELD',observe:async()=>({})}),/CUSTODIAN_REQUIRED/)
     assert.throws(()=>ledger.readAccepted(hex(16)),/OPERATION_MISMATCH/)
     ledger.close();ledger=null
     // Verify that a modified stored receipt cannot be reconciled.
     const db=new DatabaseSync(join(journalDir,'operation-intake.sqlite'))
+    db.prepare('UPDATE protected_step_receipts SET receipt_json=? WHERE operation_id=?').run(JSON.stringify({...receipt,evidenceDigest:hex(32)}),p.operationId)
+    ledger=new ProtectedAcceptanceLedger(journalDir,opts)
+    assert.throws(()=>ledger.readStepReceipt(p.operationId,'COLD_BARRIER_INTENT'),/STEP_SIGNATURE_INVALID/)
+    ledger.close();ledger=null
     db.prepare('UPDATE protected_acceptances SET receipt_json=? WHERE operation_id=?').run(JSON.stringify({...accepted,acceptanceId:hex(16)}),p.operationId);db.close()
     ledger=new ProtectedAcceptanceLedger(journalDir,opts)
     assert.throws(()=>ledger.readAccepted(p.operationId),/SIGNATURE_INVALID/)

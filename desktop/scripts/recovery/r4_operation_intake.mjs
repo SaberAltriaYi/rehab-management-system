@@ -16,6 +16,10 @@ const NEXT={
   RESTORE_INDEPENDENT:['ACCEPTED','TARGET_RESERVE_INTENT','TARGET_RESERVED','RESTORE_INTENT',
     'RESTORE_VERIFIED','APPLICATION_START_INTENT','APPLICATION_READBACK','SUCCEEDED']
 }
+export function recoveryTransitionAllowed(action,previous,next){
+  const seq=NEXT[action],i=seq?.indexOf(previous)??-1
+  return i>=0&&i+1<seq.length&&seq[i+1]===next
+}
 const fail=code=>{throw Error(code)}
 function check(ok,code){if(!ok)fail(code)}
 function privatePath(path,directory){
@@ -140,8 +144,7 @@ export class RecoveryOperationIntake {
     return this.tx(()=>{
       const r=this.get(id)
       check(r?.acceptance,'RECOVERY_NOT_ACCEPTED')
-      const seq=NEXT[r.plan.action],index=seq.indexOf(expectedPhase)
-      check(index>=0&&seq[index+1]===nextPhase,'RECOVERY_STEP_OUT_OF_ORDER')
+      check(recoveryTransitionAllowed(r.plan.action,expectedPhase,nextPhase),'RECOVERY_STEP_OUT_OF_ORDER')
       if(r.phase===nextPhase){
         check(r.evidenceDigest===evidenceDigest,'RECOVERY_STEP_CONFLICT')
         return r
