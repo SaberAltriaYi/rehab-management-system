@@ -109,6 +109,31 @@ authority interfaces above remain mandatory.
 
 ## Qualification gate
 
+### Custodian admission ledger (development, not installed)
+
+`desktop/license-control/r4-protected-acceptance.mjs` implements the
+separate durable acceptance/readback primitive. It requires an exact
+persisted PREPARED intent, local fresh Owner password and TOTP through the
+original service implementation, the exact action and plan digest, and
+the pinned original active Ed25519 issuer. The acceptance is signed with
+its own domain separator (not a lease or audit checkpoint); a private
+SQLite journal retains one acceptance, not any credentials. Readback is
+read-only by default and verifies the stored signature against the pinned
+public key. A duplicate exact operation reads the existing receipt.
+The test uses a synthetic original Owner account and a separate process
+without the source database or vault to reconcile the actual signed
+acceptance into the intake. It does not execute backup or restore.
+
+This primitive is not a complete provider. Its plan and issuer pins must
+come from the actual fixed, qualified installed composition, never from
+operator input or the old audit approval. The ledger does not yet
+implement authenticated cancellation, terminal lifecycle receipts,
+cross-journal coordination, protected material capture, or actual service
+control. Do not expose its authorization method as an HTTP route or
+operator CLI, install it in R4, or admit an actual operation until all
+these boundaries have been implemented and verified. The single-operation
+journal is deliberately not recycled at this stage.
+
 Before exposing the local operator action, implement and verify the
 missing custodian APIs above. Verify the actual Owner/stack host
 lifecycle, seven-service clean cold barrier, no alternate writers,
