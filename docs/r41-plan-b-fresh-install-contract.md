@@ -28,6 +28,45 @@ These plans are not runnable Compose files, trust decisions or authorization.
 
 ## Missing input and accountable maintenance role
 
+### C8 executed preparation entry
+
+C8 supersedes C7 as the local preparation-phase kit only. All application
+images and Owner runtime bytes are unchanged. Build using
+`desktop/scripts/r41_build_fresh_candidate.py` with the independently
+pinned C7 and staged input directory. Its installed entry is
+`installer/r41_fresh_install.py` within C8. Use:
+
+```sh
+python3 -B "$KIT/installer/r41_fresh_install.py" prepare \
+  --kit "$KIT" --manifest-sha256 "$INDEPENDENT_MANIFEST_SHA" --mode review
+```
+
+The entry verifies the actual kit, the exact three executed Python source
+files and the staged input pin. It creates only the fixed review directory,
+seven new named volumes, one internal network and a password-protected
+Redis container. Intent is durable before creation; a process exit after
+creation can be reconciled against the exact operation and candidate
+labels. The local journal has a process-owned exclusive lock. Foreign
+resources, different candidates, image drift, unexpected mounts and
+published ports fail closed. Host free space is checked before creation;
+VM free space is observed from the isolated Redis after startup. This is
+not a full installation peak qualification. The entry does not initialize
+either database, bootstrap Owner, generate service identities, install
+desktop entries, or authorize genesis.
+
+Exit 3 means `BLOCKED_DATABASE_INPUT`, not successful installation.
+Actual C8 qualification exercised exit 73 after a volume create, restart
+and reconciliation to the same operation, authenticated Redis PONG,
+unauthenticated NOAUTH, stop/restart with unchanged resource receipts and
+scope-limited cleanup. `status` inspects the existing operation.
+`cleanup` removes only the matching review resources and its generated
+configuration; the journal and staged HEP input bytes remain. Explicit
+`--new-review-operation` is restricted to a verified closed review,
+archiving its journal before starting a distinct operation. The
+`--review-interrupt-after-create` flag is solely for review qualification.
+Daily prepare fails before any target mutation. No new maintenance signing
+capability is exposed. Missing full bootstrap is still the blocking input.
+
 The Core database/build maintainer must supply the supported full,
 sanitized `desktop-bootstrap.sql` artifact for 001–050, from the
 C7 Core build revision (or an explicitly reconciled successor). The

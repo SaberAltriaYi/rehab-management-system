@@ -1,0 +1,26 @@
+{
+  "candidateId": "R4.1-20261202-C8",
+  "sourceRevision": "d03e7d622bac45f4c88f270617f497e62c1fd50c",
+  "parentCandidate": {
+    "id": "R4.1-20261202-C7",
+    "manifestSha256": "fa6d7659d54470710f50c448f35df1b67da970afa2812e5707337269e7f14ec0"
+  },
+  "parentSourceIntegrationSha256": "5707b2978eee80f3b3dc671e32c98446e8169fbf00f1841ff37182e8cc999851",
+  "installerSources": {
+    "desktop/scripts/r41_fresh_install.py": {
+      "runtimePath": "installer/r41_fresh_install.py",
+      "sha256": "0487c0efabce39d55ac2baed9503b4b8f8b4eefe25c2bbdf96b759d2bc6fc662"
+    },
+    "desktop/scripts/r41_fresh_install_inputs.py": {
+      "runtimePath": "installer/r41_fresh_install_inputs.py",
+      "sha256": "7e334f5d4e08396db24ae42d333c89bf0a46e9ad3a2d3b825cd91c9209ba1012"
+    },
+    "desktop/scripts/r41_stage_kit.py": {
+      "runtimePath": "installer/r41_stage_kit.py",
+      "sha256": "2066d9a5a05e1d8b33b87f2b7bf72c9267f68ef3c87cecf42b21194752ab51ef"
+    }
+  },
+  "inputStageSha256": "19979ecb3924ce81966aa0cbe264dfe6157ab32aabcf4d61a76c5efeb3dbba9f",
+  "qualification": "preparation phase only; actual test pending",
+  "releaseReady": false
+}
