@@ -10,41 +10,18 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
 from r4_detached_owner_core_qualification import (
     TARGET, TARGET_NETWORK, NODE, BASE_SHA, ROOT, docker, sha, put, wait,
-    no_target, source_inventory, digest, require, name, run
+    no_target, source_inventory, digest, require, name, run, DOCKER, SOCK, ENV
 )
 import secrets
 
 PIN = "b2594e91426bb88bbb5aeb68735435aaa51589a4b9ef42e3510d1a4b375e1793"
 S = ROOT / "desktop/license-control"
-OWNER = """import {readFileSync} from 'node:fs'
-import {createPrivateKey,createPublicKey,sign,verify} from 'node:crypto'
-import {SecretVault} from '/qa/recovery-security.mjs'
-import {OwnerLicenseStore} from '/qa/runtime/owner/store.mjs'
-import {OwnerLicensingService} from '/qa/runtime/owner/service.mjs'
-import {createOwnerControlServer} from '/qa/runtime/owner/http.mjs'
-import {detachedCoreTransportFromEnvironment} from '/qa/runtime/owner/r4-detached-core-transport.mjs'
-const launch=JSON.parse(readFileSync('/qa/vault-launch.json','utf8'))
-const vault=SecretVault.restoreRecoveryReference(launch.reference,launch.passphrase,launch.context)
-launch.passphrase=''
-const store=new OwnerLicenseStore(process.env.REHAB_OWNER_DB_PATH)
-const service=new OwnerLicensingService(store,vault,{coreTransport:detachedCoreTransportFromEnvironment()})
-const key=service.db.prepare("SELECT kid,public_pem,private_encrypted FROM signing_keys WHERE status='ACTIVE'").get()
-const challenge=Buffer.from('fixture-original-owner-identity')
-if(!service.hasOwner||!store.verifyAuditChain()||key?.kid!==launch.expectedKid||
- !verify(null,challenge,createPublicKey(key.public_pem),sign(null,challenge,
- createPrivateKey(vault.decrypt(key.private_encrypted,'issuer-key:'+key.kid)))))throw Error('RESTORED_OWNER_IDENTITY_MISMATCH')
-const server=createOwnerControlServer(service,{tlsOptions:{cert:readFileSync(process.env.REHAB_OWNER_TLS_CERT),
- key:readFileSync(process.env.REHAB_OWNER_TLS_KEY),minVersion:'TLSv1.2'},
- adminRecoveryEnabled:false,permittedBrowserOrigin:[process.env.REHAB_OWNER_BROWSER_ORIGIN]})
-server.requestTimeout=10000;server.headersTimeout=15000
-server.listen(9444,'127.0.0.1',()=>console.log(JSON.stringify({fixtureOwnerReady:true,issuer:key.kid})))
-process.once('SIGTERM',()=>server.close(()=>{store.close();process.exitCode=0}))
-"""
 DRIVER = """import https from 'node:https'
 import {readFileSync,writeFileSync} from 'node:fs'
 import {randomBytes,createHash} from 'node:crypto'
@@ -88,6 +65,7 @@ def main():
     p.add_argument("--kit", required=True, type=Path)
     p.add_argument("--bootstrap", required=True, type=Path)
     p.add_argument("--physical-rehearsal",action="store_true")
+    p.add_argument("--manifest-sha256",required=True)
     a = p.parse_args()
     os.umask(0o077)
     root = a.root
@@ -101,9 +79,9 @@ def main():
     reservation = json.loads((target / "reservation.json").read_text())
     require(receipt["operationId"] == reservation["operationId"] and receipt["productionAdmitted"] is False
             and receipt["namespacePinRequired"] and receipt["vaultRequired"], "MATERIAL_RECEIPT_SCOPE")
-    require(sha(a.kit/"release-manifest.json") == PIN and sha(a.bootstrap) == BASE_SHA, "MATERIAL_KIT_PIN")
+    require(re.fullmatch(r"[a-f0-9]{64}",a.manifest_sha256) and sha(a.kit/"release-manifest.json") == a.manifest_sha256 and sha(a.bootstrap) == BASE_SHA, "MATERIAL_KIT_PIN")
     manifest = json.loads((a.kit/"release-manifest.json").read_text())
-    require(manifest["candidateId"] == "R4.1-20261202-C6" and manifest["aiEnabled"] is False, "MATERIAL_KIT_SCOPE")
+    require(manifest["candidateId"] == "R4.1-20261202-C7" and manifest["parentCandidate"]["manifestSha256"]==PIN and manifest["aiEnabled"] is False, "MATERIAL_KIT_SCOPE")
     inventory = {n:h for h,n in (line.split("  ",1) for line in (a.kit/"PAYLOAD-SHA256SUMS").read_text().splitlines())}
     require(sha(a.kit/"PAYLOAD-SHA256SUMS") == manifest["artifactInventory"]["sha256"], "MATERIAL_INVENTORY")
     images = json.loads((a.kit/"image-map.json").read_text())
@@ -112,10 +90,12 @@ def main():
     files = [f for f in runtime.rglob("*") if f.is_file()]
     require(len(files)==35 and all(not f.is_symlink() and sha(f)==inventory[f.relative_to(a.kit).as_posix()] for f in files),
             "MATERIAL_OWNER_BYTES")
+    require(sha(runtime/"owner/cli.mjs")==sha(S/"cli.mjs"),"MATERIAL_OWNER_CLI_SOURCE")
     before=source_inventory()
     no_target()
     ids={}
     all_ids=[]
+    attached=[]
     networks=[]
     specs={}
     active_project=TARGET
@@ -161,19 +141,35 @@ def main():
             opts=tuple(converted)
         if active_project==TARGET:
             specs[s]=(net,opts,cmd,env)
-        q=docker("run","-d","--pull","never","--name",active_project+"-"+s+"-1","--network",net,"--restart","no",
+        args=("--pull","never","--name",active_project+"-"+s+"-1","--network",net,"--restart","no",
                  "--platform",manifest["installKit"]["selectedImagePlatforms"].get(s,"linux/arm64"),
                  "--label","com.docker.compose.project="+active_project,"--label","com.docker.compose.service="+s,
                  "--label","rehab.qa.transport="+runid,
                  *(("--env-file",str(env)) if env else ()),*opts,img,*cmd)
+        q=docker("create","-i",*args) if s=="owner" else docker("run","-d",*args)
         ident=q.stdout.decode().strip()
         require(re.fullmatch(r"[a-f0-9]{64}",ident),"MATERIAL_CONTAINER_ID")
         ids[s]=ident
         all_ids.append(ident)
+        if s=="owner":
+            folder=target if active_project==TARGET else root/"physical-restored"
+            # The existing fixture custodian's private reference is supplied
+            # over an inherited pipe to the normal delivery CLI. Never mount
+            # it into the container or pass it in argv/environment.
+            payload=bytearray((folder/"fixture-vault-launch.json").read_bytes()+b"\n")
+            try:
+                proc=subprocess.Popen([str(DOCKER),"--host","unix://"+str(SOCK),"start","-ai",ident],
+                      stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=ENV)
+                attached.append(proc)
+                proc.stdin.write(payload);proc.stdin.flush();proc.stdin.close()
+            finally:
+                payload[:]=b"\0"*len(payload)
         measure()
         return ident
     def probe(s,url,ca=False):
-        require(docker("inspect","--format","{{.State.Running}}",ids[s]).stdout.strip()==b"true","MATERIAL_"+s.upper()+"_EXITED")
+        if docker("inspect","--format","{{.State.Running}}",ids[s]).stdout.strip()!=b"true":
+            if s=="owner" and attached and attached[-1].poll() is None:return False
+            raise RuntimeError("MATERIAL_"+s.upper()+"_EXITED")
         return docker("exec",ids["staff"],"curl","-fsS","--noproxy","*","--max-time","3",
                       *(("--cacert","/etc/nginx/tls/ca.crt") if ca else ()),url,check=False,timeout=5).returncode==0
     def ready_db(s):
@@ -228,17 +224,15 @@ def main():
         # Apply new namespace metadata to a separate private launch env only.
         launch_env=target/"fixture-owner-launch.env"
         require(not launch_env.exists(),"MATERIAL_LAUNCH_ENV_OCCUPIED")
-        put(launch_env,(mat/"owner.env").read_bytes()+("REHAB_R41_DETACHED_INTERNAL_IPV4="+ip+"\nREHAB_R41_DETACHED_NETNS="+nsid+"\n").encode())
-        owner_file=target/"fixture-owner-serve.mjs";driver_file=target/"fixture-driver.mjs"
-        require(not owner_file.exists() and not driver_file.exists(),"MATERIAL_LAUNCHER_OCCUPIED")
-        put(owner_file,OWNER);put(driver_file,DRIVER)
+        put(launch_env,(mat/"owner.env").read_bytes()+("REHAB_R41_DETACHED_INTERNAL_IPV4="+ip+"\nREHAB_R41_DETACHED_NETNS="+nsid+"\nREHAB_R41_DETACHED_VAULT_PIPE=true\n").encode())
+        driver_file=target/"fixture-driver.mjs"
+        require(not driver_file.exists(),"MATERIAL_LAUNCHER_OCCUPIED")
+        put(driver_file,DRIVER)
         start("owner",ns,("--memory","256m","-v",str(runtime)+":/qa/runtime:ro",
               "-v",str(mat/"tls")+":/qa/tls:ro","-v",str(mat/"policy")+":/qa/policy:ro",
               "-v",str(target/"owner-data")+":/qa/owner-data:rw",
-              "-v",str(target/"fixture-vault-launch.json")+":/qa/vault-launch.json:ro",
-              "-v",str(S/"security.mjs")+":/qa/recovery-security.mjs:ro",
-              "-v",str(owner_file)+":/qa/serve.mjs:ro","-v",str(driver_file)+":/qa/driver.mjs:ro"),
-              ("node","/qa/serve.mjs"),launch_env)
+              "-v",str(driver_file)+":/qa/driver.mjs:ro"),
+              ("node","/qa/runtime/owner/cli.mjs","serve"),launch_env)
         wait("restored-owner-ready",lambda:probe("owner","https://127.0.0.1:9444/health",True),30)
         stage="actual-business"
         driver=json.loads(docker("exec",ids["owner"],"node","/qa/driver.mjs",*(("persist",) if a.physical_rehearsal else ()),timeout=45).stdout.decode())
@@ -248,8 +242,8 @@ def main():
         matches=[l.split() for l in logs if l.startswith(driver["requestId"]+" ")]
         require(matches==[[driver["requestId"],"200","200","127.0.0.1:48080"]],"MATERIAL_UPSTREAM_RECEIPT")
         owner_logs=docker("logs",ids["owner"]).stdout.decode().splitlines()
-        owner_ready=[json.loads(l) for l in owner_logs if l.startswith('{"fixtureOwnerReady":')]
-        require(len(owner_ready)==1 and owner_ready[0]["fixtureOwnerReady"] is True,"MATERIAL_OWNER_RECEIPT")
+        owner_ready=[json.loads(l) for l in owner_logs if l.startswith('{"restoredOwnerReady":')]
+        require(len(owner_ready)==1 and owner_ready[0]["restoredOwnerReady"] is True,"MATERIAL_OWNER_RECEIPT")
         rows={}
         for s,ident in ids.items():
             fmt='{{.Id}}|{{.Image}}|{{.State.Running}}|{{.HostConfig.NetworkMode}}|{{json .HostConfig.PortBindings}}|{{index .Config.Labels "rehab.qa.transport"}}'
@@ -260,10 +254,10 @@ def main():
         member_ids=json.loads(docker("network","inspect","--format","{{json .Containers}}",network).stdout.decode())
         require(set(member_ids)=={ids[s] for s in ("staff","core-db","hep-db","redis")},"MATERIAL_NETWORK_MEMBERS")
         measure()
-        result.update(qualified=True,candidateId=manifest["candidateId"],manifestSha256=PIN,
+        result.update(qualified=True,candidateId=manifest["candidateId"],manifestSha256=a.manifest_sha256,
                       leafSha256=receipt["leafSha256"],materialSetDigest=receipt["materialSetDigest"],
                       originalOwnerIssuer=owner_ready[0]["issuer"],business=driver,gatewayReceipt=matches[0],
-                      containers=rows,networkId=network,hostPorts=False,ownerEntry="fixture-only C6 service/http with restored vault object, not C6 CLI",
+                      containers=rows,networkId=network,hostPorts=False,ownerEntry="delivery CLI serve with sealed reference via stdin in isolated fixture",
                       aiEnabled=False,capacitySamples=measurements)
         if a.physical_rehearsal:
             result["qualified"]=False
@@ -314,7 +308,7 @@ def main():
                 nsid=docker("exec",st,"readlink","/proc/self/ns/net").stdout.decode().strip()
                 require(re.fullmatch(r"\d+\.\d+\.\d+\.\d+",ip) and re.fullmatch(r"net:\[\d+\]",nsid),"PHYSICAL_NAMESPACE_PIN")
                 env=folder/"fixture-owner-launch.env"
-                put(env,(folder/"runtime-material/owner.env").read_bytes()+("REHAB_R41_DETACHED_INTERNAL_IPV4="+ip+"\nREHAB_R41_DETACHED_NETNS="+nsid+"\n").encode())
+                put(env,(folder/"runtime-material/owner.env").read_bytes()+("REHAB_R41_DETACHED_INTERNAL_IPV4="+ip+"\nREHAB_R41_DETACHED_NETNS="+nsid+"\nREHAB_R41_DETACHED_VAULT_PIPE=true\n").encode())
                 return env
             stage="physical-source-resume"
             for s in ("core-db","hep-db","redis","staff"):
@@ -340,7 +334,7 @@ def main():
             net=physical_project+"-internal"
             networks.append(docker("network","create","--internal","--driver","bridge","--label","rehab.qa.transport="+runid,net).stdout.decode().strip())
             require(docker("network","inspect","--format","{{.Internal}}",net).stdout.strip()==b"true","PHYSICAL_TARGET_NETWORK")
-            put(restored/"fixture-owner-serve.mjs",OWNER);put(restored/"fixture-driver.mjs",DRIVER)
+            put(restored/"fixture-driver.mjs",DRIVER)
             for s in ("staff","core-db","hep-db","redis","core","hep","motion","owner"):
                 _,opts,cmd,env=specs[s]
                 new=[]
@@ -369,7 +363,8 @@ def main():
             raw=(q.stdout+q.stderr).decode(errors="replace")
             result["ownerDiagnostic"]=[x for x in ("RESTORED_OWNER_IDENTITY_MISMATCH","DETACHED_OWNER_NAMESPACE_PIN",
                 "DETACHED_OWNER_EXTERNAL_ROUTE","DETACHED_OWNER_EXTERNAL_IPV6_ROUTE","ERR_MODULE_NOT_FOUND",
-                "ERR_SQLITE_ERROR","EACCES","ENOENT","INVALID_VAULT_RECOVERY_CONTEXT") if x in raw]
+                "ERR_SQLITE_ERROR","EACCES","ENOENT","INVALID_VAULT_RECOVERY_CONTEXT",
+                "DETACHED_VAULT_REFERENCE_REJECTED","DETACHED_VAULT_DATABASE_SCOPE","DETACHED_VAULT_PIPE_SCOPE") if x in raw]
     finally:
         # Include stopped carriers left by a failed fixture restore.
         carriers=docker("ps","-aq","--no-trunc","--filter","label=rehab.qa.transport="+runid,"--filter","name="+physical_project+"-carrier-").stdout.decode().splitlines()
@@ -381,6 +376,9 @@ def main():
             label=docker("network","inspect","--format",'{{index .Labels "rehab.qa.transport"}}',network,check=False)
             if label.returncode==0 and label.stdout.decode().strip()==runid:
                 require(docker("network","rm",network,check=False).returncode==0,"MATERIAL_CLEANUP_NETWORK")
+        for proc in attached:
+            try:proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:proc.terminate();proc.wait(timeout=10)
         for slot in slots.values():
             for vol in (TARGET+"-qa-"+slot,physical_project+"-"+slot):
                 label=docker("volume","inspect","--format",'{{index .Labels "rehab.qa.transport"}}',vol,check=False)

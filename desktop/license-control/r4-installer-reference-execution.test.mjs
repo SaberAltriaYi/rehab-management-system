@@ -386,6 +386,7 @@ if(process.argv[2]==='--reference-worker'){
           passphrase:launchPass,context:launchContext,expectedKid:issuer.kid}))
         const result=run('/usr/local/bin/python3',[join(dirname(FILE),'../scripts/recovery/r4_fixture_material_qualification.py'),
           '--root',root,'--kit',process.env.R4_FIXTURE_C6_KIT,'--bootstrap',process.env.R4_FIXTURE_BOOTSTRAP,
+          '--manifest-sha256',process.env.R4_FIXTURE_MANIFEST_SHA,
           ...(process.env.R4_FIXTURE_PHYSICAL==='1'?['--physical-rehearsal']:[])],
           {timeout:1000000,encoding:'utf8',maxBuffer:1024*1024})
         actualApplications=JSON.parse(result.trim().split('\n').at(-1))

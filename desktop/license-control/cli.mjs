@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // Independently operated owner-only service, not part of the studio launcher.
 // No default admin, no default signing key, no remotely callable bootstrap.
-import { readFileSync } from 'node:fs'
+import { readFileSync, lstatSync, existsSync, realpathSync } from 'node:fs'
+import { createPrivateKey, createPublicKey, randomBytes, sign, verify } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
+import { pathToFileURL } from 'node:url'
 import { resolve } from 'node:path'
 import { stdin, stdout } from 'node:process'
 import { OwnerLicenseStore } from './store.mjs'
@@ -17,19 +20,81 @@ function requiredEnv(name) {
   return value
 }
 
-function setup() {
-  const encoded = requiredEnv('REHAB_OWNER_VAULT_KEY_B64')
-  if (!/^[A-Za-z0-9_-]{43}$/.test(encoded)) {
-    throw new Error('Vault key must be 32 cryptographically random bytes encoded as base64url')
-  }
-  const key = Buffer.from(encoded, 'base64url')
-  if (key.length !== 32 || key.toString('base64url') !== encoded) {
-    throw new Error('Invalid owner vault encryption key')
-  }
+// A separately qualified local custodian may provide a sealed vault reference
+// on a private inherited pipe. No new listener, raw key argument, or public
+// credential route. This is available only to the detached serve composition.
+// It is not an authorization to restore or start a daily deployment.
+async function detachedVaultFromPipe() {
+  if (stdin.isTTY || process.env.REHAB_OWNER_VAULT_KEY_B64 !== undefined)
+    throw new Error('DETACHED_VAULT_PIPE_REQUIRED')
+  let data=Buffer.alloc(0), doc
+  const deadline=setTimeout(()=>stdin.destroy(new Error('DETACHED_VAULT_PIPE_TIMEOUT')),15000)
+  try {
+    for await (const chunk of stdin) {
+      const b=Buffer.from(chunk)
+      if(data.length+b.length>8192) {b.fill(0);throw new Error('DETACHED_VAULT_PIPE_LIMIT')}
+      const old=data;data=Buffer.concat([old,b]);old.fill(0);b.fill(0)
+      // Require exactly one complete newline-framed document. Do not wait
+      // for EOF from a container's attached stdin.
+      if(data.includes(10))break
+    }
+    if(data.indexOf(10)!==data.length-1 || !data.length)
+      throw new Error('DETACHED_VAULT_PIPE_FORMAT')
+    doc=JSON.parse(data.toString('utf8'))
+    if(Object.keys(doc).sort().join('|')!=='context|expectedKid|passphrase|reference' ||
+      !/^owner-[0-9a-f-]{36}$/.test(doc.expectedKid??'') ||
+      !/^[a-f0-9]{32}$/.test(doc.context?.snapshot??''))
+      throw new Error('DETACHED_VAULT_PIPE_SCOPE')
+    const vault=SecretVault.restoreRecoveryReference(doc.reference,doc.passphrase,doc.context)
+    return {vault,expectedKid:doc.expectedKid}
+  } catch {
+    throw new Error('DETACHED_VAULT_REFERENCE_REJECTED')
+  } finally { clearTimeout(deadline);data.fill(0); if(doc)doc.passphrase='' }
+}
+
+async function setup(mode) {
   const file = resolve(requiredEnv('REHAB_OWNER_DB_PATH'))
   const coreTransport=detachedCoreTransportFromEnvironment()
+  const pipe=process.env.REHAB_R41_DETACHED_VAULT_PIPE
+  let vault,expectedKid
+  if(pipe!==undefined){
+    if(pipe!=='true'||mode!=='serve'||!coreTransport)
+      throw new Error('DETACHED_VAULT_PIPE_SCOPE')
+    ;({vault,expectedKid}=await detachedVaultFromPipe())
+  } else {
+    const encoded = requiredEnv('REHAB_OWNER_VAULT_KEY_B64')
+    if (!/^[A-Za-z0-9_-]{43}$/.test(encoded))
+      throw new Error('Vault key must be 32 cryptographically random bytes encoded as base64url')
+    const key = Buffer.from(encoded, 'base64url')
+    try {
+      if (key.length !== 32 || key.toString('base64url') !== encoded)
+        throw new Error('Invalid owner vault encryption key')
+      vault=new SecretVault(key)
+    } finally {key.fill(0)}
+  }
+  if(expectedKid){
+    // No bootstrap or schema mutation before the original identity is
+    // checked. Require a closed, exact detached database, not the daily path.
+    if(file!=='/qa/owner-data/owner.sqlite'||realpathSync(file)!==file||
+      !lstatSync(file).isFile()||['-wal','-shm','-journal'].some(s=>existsSync(file+s)))
+      throw new Error('DETACHED_VAULT_DATABASE_SCOPE')
+    const uri=pathToFileURL(file);uri.searchParams.set('immutable','1')
+    const db=new DatabaseSync(uri.href,{readOnly:true})
+    try{
+      const key=db.prepare("SELECT kid,public_pem,private_encrypted FROM signing_keys WHERE status='ACTIVE'").get()
+      const challenge=randomBytes(32)
+      if(!db.prepare('SELECT 1 FROM owner_identity WHERE id=1').get()||
+        !OwnerLicenseStore.prototype.verifyAuditChain.call({db})||key?.kid!==expectedKid||
+        !verify(null,challenge,createPublicKey(key.public_pem),sign(null,challenge,
+          createPrivateKey(vault.decrypt(key.private_encrypted,'issuer-key:'+key.kid)))))
+        throw new Error('RESTORED_OWNER_IDENTITY_MISMATCH')
+    }catch{throw new Error('RESTORED_OWNER_IDENTITY_MISMATCH')}finally{db.close()}
+  }
   const store = new OwnerLicenseStore(file)
-  return { store, service: new OwnerLicensingService(store, new SecretVault(key),{coreTransport}) }
+  try{
+    const service=new OwnerLicensingService(store,vault,{coreTransport})
+    return {store,service,expectedKid}
+  }catch(e){store.close();throw e}
 }
 
 function readHidden(label) {
@@ -74,7 +139,7 @@ async function main() {
   if (!['bootstrap', 'serve'].includes(mode) || process.argv.length !== 3) {
     throw new Error('Usage: node desktop/license-control/cli.mjs bootstrap|serve')
   }
-  const { store, service } = setup()
+  const { store, service, expectedKid } = await setup(mode)
   if (mode === 'bootstrap') {
     if (service.hasOwner) throw new Error('Owner already provisioned; refusing re-bootstrap')
     const username = requiredEnv('REHAB_OWNER_USERNAME')
@@ -122,6 +187,7 @@ async function main() {
   server.headersTimeout = 15_000
   server.listen(port, '127.0.0.1', () => {
     stdout.write('Owner licensing TLS control service bound to loopback only; port=' + port + '\n')
+    if(expectedKid)stdout.write(JSON.stringify({restoredOwnerReady:true,issuer:expectedKid})+'\n')
   })
   const shutdown = () => server.close(() => {
     store.close()
