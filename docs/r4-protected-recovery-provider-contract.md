@@ -164,6 +164,61 @@ The detached Owner transport must be qualified against the detached Core
 and must never reuse the daily host loopback destination. A successful
 configuration review is not an installation or permission to start services.
 
+### Original enrollment reference and fixture material application
+
+The development-only `r4-original-enrollment-vault.mjs` adapter opens the
+exact original enrollment vault-only envelope format inside a supplied
+custodian, returns a vault object and rejects a wrong passphrase, altered
+authentication tag, noncanonical encodings and other envelope types. It
+does not access the filesystem, Keychain, current Owner database or any
+installed reference on its own. The original synthetic enrollment-format
+envelope was opened and proved against the original synthetic Owner
+signer and MFA. A metadata-only check of the installed historical
+reference is not proof that the actual operator can open it.
+
+The fixture custodian now binds the material application code to its
+provider digest and permits atomic application of an admitted restored
+reference set. Application reauthenticates the sealed sections and
+compares the exact material set on repeat readback. The fixed fixture
+application rejects unknown environment fields and mismatched machine
+credentials, remaps the Owner paths, and leaves namespace pinning to the
+independently verified target. It does not import a source network
+namespace, enable AI, install trust, create a signer or renew V1.
+The actual C6 service/HTTP implementation in the isolated Node runtime
+proved the restored synthetic original signer and sent a real registration
+prebinding request through the qualified HTTPS gateway to the actual
+Core image. This launcher is fixture-only and not the production CLI.
+The actual seven-service images were started with fresh nonclinical
+static baseline databases, not the daily R4 databases. Approval,
+clinical business readback and the installed desktop entry were not
+qualified by this test.
+
+The separate `r4_fixture_physical_archive.mjs` rehearsal is restricted
+to the temporary fixture root, fixed test-owned Docker names and labels.
+It is not an alternative production admission route. Its physical-volume
+exercise uses only generated test data and is distinct from the prior
+signed reference-only backup and restore operations. Any successful
+physical receipt must separately identify the cold archive, source
+resumption and independently restored target; it cannot be promoted to
+an actual R4 recovery point. The installed pair of LaunchAgents and
+production authorization/step-receipt composition still require
+qualification before exposing any production operation.
+
+The third physical rehearsal completed with exit 0: seven synthetic
+physical volumes, seventeen applied runtime material files, separately
+sealed Owner state/vault, a 449272502-byte encrypted archive, receipt
+loss (exit 73) followed by authenticated readback, source restart,
+independent target start, four persisted file markers and the same
+registration request/tenant idempotency readback (HTTP 201).
+The first two rehearsals failed with an empty archive section; attaching
+a bounded PassThrough immediately to the child stdout resolved the
+small-stream race. The physical operation is a fixture-only operation,
+not a production separately authorized backup/restore ledger. Both
+fixture stacks were cleaned up. Sampled minimum free space was
+38792220672 host bytes and 25139613696 VM bytes, not a certified peak
+measurement for the real R4 data. These results do not authorize actual
+R4 capture, a daily service stop, clinical writes or replacement.
+
 Before exposing the local operator action, implement and verify the
 missing custodian APIs above. Verify the actual Owner/stack host
 lifecycle, seven-service clean cold barrier, no alternate writers,

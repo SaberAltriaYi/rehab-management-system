@@ -15,6 +15,7 @@ import {ProtectedAcceptanceLedger} from './r4-protected-acceptance.mjs'
 import {backupPlanDigest,canonicalBackupPlan} from './r4-backup-approval.mjs'
 import {RecoveryOperationIntake} from '../scripts/recovery/r4_operation_intake.mjs'
 import {captureColdArchive,verifyColdArchive,restoreColdArchive} from '../scripts/recovery/r4_cold_archive.mjs'
+import {applyFixtureMaterial} from './r4-fixture-runtime-material.mjs'
 
 const PROJECT='rehab-r8-r4-clean-20261127'
 const TARGET='rehab-r41-restore-review-20261201'
@@ -133,6 +134,7 @@ export class InstallerReferenceFixtureCustodian {
     c.#target=join(root,TARGET);c.#journal=join(root,'operation-journal')
     for(const p of [c.#runtime,c.#protected,c.#journal])await privateRoot(p)
     c.#providerDigest=hash({scope:'installer-reference-fixture',code:digest(await readBounded(fileURLToPath(import.meta.url))),
+      materialCode:digest(await readBounded(fileURLToPath(new URL('./r4-fixture-runtime-material.mjs',import.meta.url)))),
       slots:SLOTS,project:PROJECT,target:TARGET})
     return c
   }
@@ -267,7 +269,7 @@ export class InstallerReferenceFixtureCustodian {
       acceptanceId:a.acceptance.acceptanceId,publicIdentity:identity,restoredSections:NAMES.length,
       protectedTarget:final,runnable:false,applicationRecoveryVerified:false,fullR4RecoveryVerified:false})
     if(!await absent(final)){
-      fail((await readdir(this.#target)).sort().join('|')==='private-references-not-runnable|reservation.json',
+      fail(['private-references-not-runnable|reservation.json','private-references-not-runnable|reservation.json|runtime-material'].includes((await readdir(this.#target)).sort().join('|')),
         'INSTALLER_REFERENCE_TARGET_DRIFT')
       await privateRoot(final)
       fail(JSON.stringify((await readdir(final)).sort())===JSON.stringify([...NAMES].sort()),'INSTALLER_REFERENCE_SECTION_SET')
@@ -332,5 +334,23 @@ export class InstallerReferenceFixtureCustodian {
         await rm(stage,{recursive:true,force:true})
       }
     }
+  }
+  // Material application never elevates the fixture to a production
+  // provider. Re-authenticate every restored section before application
+  // or duplicate readback, still inside the admitted restore phase.
+  async applyRestoredFixtureRuntime({plan,backupPlan,issuer,passphrase,assertDetached}){
+    const restored=await this.restore({plan,backupPlan,issuer,passphrase,assertDetached})
+    const accepted=await this.#accepted(plan,issuer,'RESTORE_INDEPENDENT')
+    fail(accepted.phase==='RESTORE_INTENT','INSTALLER_REFERENCE_APPLY_INTENT_REQUIRED')
+    const assertReserved=async()=>{
+      await assertDetached()
+      const a=await this.#accepted(plan,issuer,'RESTORE_INDEPENDENT')
+      fail(a.phase==='RESTORE_INTENT'&&a.acceptance.acceptanceId===restored.acceptanceId,
+        'INSTALLER_REFERENCE_APPLY_INTENT_REQUIRED')
+      await this.#reservation(plan,a.acceptance)
+    }
+    const material=await applyFixtureMaterial({root:this.#root,operationId:plan.operationId,assertReserved})
+    return {...material,backupOperationId:backupPlan.operationId,acceptanceId:restored.acceptanceId,
+      publicIdentity:restored.publicIdentity,applicationRecoveryVerified:false}
   }
 }
