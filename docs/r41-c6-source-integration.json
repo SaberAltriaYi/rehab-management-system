@@ -1,0 +1,38 @@
+{
+  "candidateId": "R4.1-20261202-C6",
+  "sourceRevision": "0790c4d23f6971c1737ea5c7487e2c858faa8fd5",
+  "baseCandidate": "R4.1-20261201-C5",
+  "baseManifestSha256": "a9af22bd2d3c64dbb5024595e18484e200d1639d0674cd030bc196967879b6ba",
+  "baseDeliveryRevision": "c905818d1c8357e7d941e2f02931dadf652f7659",
+  "runtimeOwnerBaseRevision": "7df0d06a0b8ff9abfd777ed64aa7e5fe2067f88e",
+  "ownerDelta": {
+    "desktop/license-control/cli.mjs": {
+      "runtimePath": "owner-runtime/owner/cli.mjs",
+      "sha256": "193a53cceea12479b7670e8ddd7175a91d9ea666e9c2e3a2038731921df18c59"
+    },
+    "desktop/license-control/service.mjs": {
+      "runtimePath": "owner-runtime/owner/service.mjs",
+      "sha256": "bc3fbbab7f65d457316958a205328c50685d840d94be59a9ed52ef9285804cf9"
+    },
+    "desktop/license-control/unified-registration.mjs": {
+      "runtimePath": "owner-runtime/owner/unified-registration.mjs",
+      "sha256": "1b7768ea382d696e842421c19b29037381bf41b268f7b05329a1107508b759bf"
+    },
+    "desktop/license-control/r4-detached-core-transport.mjs": {
+      "runtimePath": "owner-runtime/owner/r4-detached-core-transport.mjs",
+      "sha256": "a553fd76b46cc592d82769a436378139eb1bd8bacba079deb2a6dc3b4691eab0"
+    }
+  },
+  "unchangedOwnerFiles": 31,
+  "qualificationHarness": {
+    "path": "desktop/scripts/recovery/r4_detached_owner_core_qualification.py",
+    "sha256": "3c82751068eef32abeb5947d8596cebb6709f3db123ec1c0f308c43e615806b1"
+  },
+  "qualification": {
+    "runId": "ec182231e261701ceee0b512",
+    "receiptSha256": "e19649b4348ee31eb4d12815c0087d5696e731f0c277878714d2e63d58860c17",
+    "scope": "actual application images, fresh synthetic 001-046 Core, HEP V001-V003, credential prebinding, isolated namespace only"
+  },
+  "priorRecoveryDevelopmentIncludedInRuntime": false,
+  "releaseReady": false
+}

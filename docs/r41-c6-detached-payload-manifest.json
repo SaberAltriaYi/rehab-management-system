@@ -1,0 +1,287 @@
+{
+  "schema": "rehab.r41-unified-candidate/1",
+  "candidateId": "R4.1-20261202-C6",
+  "createdAt": "2026-12-02T13:44:00.468399+08:00",
+  "status": "DETACHED_PAYLOAD_NOT_READY",
+  "releaseReady": false,
+  "formalReleaseApproved": false,
+  "components": {
+    "core": {
+      "imageId": "sha256:665630bd5013eb631faab1e463f77e8df3814fd300bbb01219cf2d11a254067a",
+      "sourceRevision": "e81e9ccaa9748c4b2c7874ba31acf8595df21c6e",
+      "contentVerification": {
+        "image": "sha256:665630bd5013eb631faab1e463f77e8df3814fd300bbb01219cf2d11a254067a",
+        "jar_sha256": "ee4ad2861333202eb6bb736a57b29f4b71d22f2c79d35cc998e717c85c7b835f",
+        "exact": true
+      },
+      "jar": {
+        "path": "image:/app/app.jar",
+        "sha256": "ee4ad2861333202eb6bb736a57b29f4b71d22f2c79d35cc998e717c85c7b835f"
+      }
+    },
+    "staff": {
+      "imageId": "sha256:62aa277216848e18f776a77fbbcccae835e5f3ec91191cb3160ab95887b8bcd4",
+      "sourceRevision": "e81e9ccaa9748c4b2c7874ba31acf8595df21c6e",
+      "contentVerification": {
+        "image": "sha256:62aa277216848e18f776a77fbbcccae835e5f3ec91191cb3160ab95887b8bcd4",
+        "files": 1042,
+        "index_sha256": "1a610bb73977ae7afbd0ad37fcf426de16b164539d94825a9feacad8167bca20",
+        "exact": true,
+        "nginxConfigSha256": "dd034b4354b9bfc3fd8f660e4a8bdc9ca2c2526f4cf68c8cf5deb376fe78bf78"
+      },
+      "patientH5": {
+        "image": "sha256:62aa277216848e18f776a77fbbcccae835e5f3ec91191cb3160ab95887b8bcd4",
+        "files": 13,
+        "index_sha256": "4a0f516b755c8a5dc0e92fc0ecdb1c11f388075c9804aea08fafcc4994ca9678",
+        "exact": true,
+        "unchangedFromC1": true
+      }
+    },
+    "hep": {
+      "imageId": "sha256:029481caf504ed5f0db544a56f648e4ecbb51cacc5cc9d90db09e78b6ac85f4f",
+      "sourceRevision": "2167f7b277fb88f6b05e30ce465ddd69f4e8d990",
+      "contentVerification": {
+        "image": "sha256:029481caf504ed5f0db544a56f648e4ecbb51cacc5cc9d90db09e78b6ac85f4f",
+        "jar_sha256": "bd80277708cfc44be5635ca881239f50f7977645639b5dca22048cb0a170be87",
+        "exact": true
+      },
+      "jar": {
+        "path": "image:/app/hep.jar",
+        "sha256": "bd80277708cfc44be5635ca881239f50f7977645639b5dca22048cb0a170be87"
+      }
+    },
+    "motion": {
+      "imageId": "sha256:702fee2319377be6df6060a8f620729a8710648118db85dc6a7b6a8924f620f6",
+      "sourceRevision": "7b0234e22581466c600b3f0ca793d323ee888070",
+      "platform": "linux/amd64",
+      "contentVerification": {
+        "image": "sha256:702fee2319377be6df6060a8f620729a8710648118db85dc6a7b6a8924f620f6",
+        "files": 152,
+        "runtime_tree_sha256": "0c095263d9d0a7a95adda490316244c3fde7f001b2af8c373d7a91bce12fac03",
+        "exact": true
+      },
+      "openSimVersion": "4.6",
+      "nativeComponentTests": {
+        "passed": 32,
+        "skipped": 1
+      },
+      "nativeSampleSha256": "a74fa84e08e3f0c71cca12fc8aa7d270b24b23454dcd16621443f50b4779c12e"
+    },
+    "owner": {
+      "sourceRevision": "0790c4d23f6971c1737ea5c7487e2c858faa8fd5",
+      "runtimeTreeSha256": "c56e8ceb4278e26313b42a20b2a2a0cb6b89199a9584ac82261711bb6f762488",
+      "runtimeFiles": 35,
+      "path": "owner-runtime",
+      "inventory": "owner-runtime-tree.sha256",
+      "runtime": "node v22.15.0",
+      "scope": "Exact C5 runtime base plus four qualified Owner transport source files; production recovery provider not included"
+    }
+  },
+  "sourceIntegration": {
+    "runtimeCoreBuildRevision": "e81e9ccaa9748c4b2c7874ba31acf8595df21c6e",
+    "runtimeStaffBuildRevision": "e81e9ccaa9748c4b2c7874ba31acf8595df21c6e",
+    "deliveryRevision": "0790c4d23f6971c1737ea5c7487e2c858faa8fd5",
+    "deliveryBranch": "work/r41-c5-backup-admission-20261201",
+    "parentDeliveryRevision": "c905818d1c8357e7d941e2f02931dadf652f7659",
+    "sourceDeltaFiles": 4,
+    "sourceIntegrationSha256": "f0d7c6cac806725671d96c7a4657548e393d95f5679f44c729d0487a1899c85f",
+    "parentFullMappingReused": true,
+    "javaFullRegressionCurrent": true,
+    "targetedJavaTests": 45,
+    "sourceIntegrationPath": "source-integration.json",
+    "gateVerified": false,
+    "scope": "C5 runtime mapping reused; four Owner runtime files replaced/added; prior recovery development remains source only"
+  },
+  "artifactInventory": {
+    "scope": "C6 detached kit excluding manifest and inventory",
+    "files": 143,
+    "path": "PAYLOAD-SHA256SUMS",
+    "sha256": "8cb4276551272314374137f8c72151f47691da523ce8b283ac75ed403b07fd49"
+  },
+  "dependencies": {
+    "staffLock": {
+      "path": "core/yudao-ui/yudao-ui-admin-vue3-app/pnpm-lock.yaml",
+      "sha256": "c85b7c4345a757917b4319a82e07ce8731772b43b62fb7bd97ca84f9a9f34dc7"
+    },
+    "corePom": {
+      "path": "core/pom.xml",
+      "sha256": "8f547ee95ec4490b9fc84d440c636b5b3097d4d2bc30d87fe4f0220efcaf2a72"
+    },
+    "hepPom": {
+      "path": "hep/backend/pom.xml",
+      "sha256": "25df503f8eb6eccc85d52443622ce29b4afe19fd307bb7075c1ab60752533ed5"
+    },
+    "patientLock": {
+      "path": "hep/uniapp-patient/pnpm-lock.yaml",
+      "sha256": "dd02143bb3ecb09c55718f9a5c529f8c6903796b98b9562bdb5292f15a5cd089"
+    },
+    "therapistLock": {
+      "path": "hep/uniapp-therapist/pnpm-lock.yaml",
+      "sha256": "dd02143bb3ecb09c55718f9a5c529f8c6903796b98b9562bdb5292f15a5cd089"
+    },
+    "motionRequirements": {
+      "path": "motion/requirements.txt",
+      "sha256": "b9a08b759d22ec4ff58a785716beb99903a8db2bda58265276460bf830ea423a"
+    },
+    "motionOptionalRequirements": {
+      "path": "motion/requirements-motion.txt",
+      "sha256": "4eaf75ab4e968366a9d914fba640de001ae1a264d9d0745c5921d1944ff1b269"
+    },
+    "launcherLock": {
+      "path": "core/desktop/launcher/src-tauri/Cargo.lock",
+      "sha256": "894c9092932ee58e8a20d605a85b5bd355f2552596e0becd9621f1deb07288c8"
+    },
+    "recovery:r4_snapshot_bundle.py": {
+      "path": "recovery/r4_snapshot_bundle.py",
+      "sha256": "843d979d1fb1a014b0c4a657b3be31116ca411a291dba32d0b2477471491c2e7"
+    },
+    "recovery:test_r4_snapshot_bundle.py": {
+      "path": "recovery/test_r4_snapshot_bundle.py",
+      "sha256": "de0015a25561b82cf9220d215a9b616669782dc390f982049eb4f3a5547d5de7"
+    },
+    "recovery:r4_cold_archive.mjs": {
+      "path": "recovery/r4_cold_archive.mjs",
+      "sha256": "14db8e54b45d64d40b96cc52c8b551899f01ee9ce0544ab0a1b55c0f3bc9cee2"
+    },
+    "recovery:test_r4_cold_archive.mjs": {
+      "path": "recovery/test_r4_cold_archive.mjs",
+      "sha256": "12bb929e89a75689a5d1dab026aa27fc0f2da96d18039baf982c189545437c27"
+    },
+    "recovery:test_r4_cold_mysql_restore.mjs": {
+      "path": "recovery/test_r4_cold_mysql_restore.mjs",
+      "sha256": "d45cd0e60d939fdd14eab3cb60c3968e28e7fe7d63923dcea80820f730e86691"
+    }
+  },
+  "imageBases": {
+    "core": [
+      "rehab-r41-unified-core:20261201-c1",
+      "f010b269fd8c63af167dc5a888ccc6a5e847b32af290371e5e6d9f5e5e18c0d1"
+    ],
+    "hep": [
+      "rehab-v6-course-hep:qa-20261125-rule-a-final",
+      "fa70d6bb11e230c3dd777c6e21173763646d781f0f4db5ac7f6f19865c0105ca"
+    ],
+    "staff": [
+      "rehab-r41-unified-staff:20261201-c1",
+      "462a908ea2f671d649da6d9d6eb1e41886895f1a931ff7cdfe9162ca64fd08d6"
+    ],
+    "motion": [
+      "python",
+      "sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
+    ],
+    "fonts": [
+      "rehab-core-health-base:20261127",
+      "17391bf20bcc64fd1e506d6111f2a4d783abca099cae4e4c4e3455c8779b3b77"
+    ]
+  },
+  "database": {
+    "coreMigrationManifestSha256": "aa15b8e6957ff7bfa21eecce6ed8935b098c589d7c1b839eeaa400314105e00f",
+    "requiredLedger": "001–050",
+    "newCoreMigrationsSinceLiveMetadataCheck": true,
+    "newMigration050Sha256": "300dfa730057fd643049147f5d38ed1326f85950d091105a34e1d41858448b98",
+    "newMigration050IsolatedH2Verified": true,
+    "liveMetadataEvidence": "prior C1 R4 live read-only metadata, 001–049 only; 050 not applied",
+    "freshInstallAndUpgradeVerified": false,
+    "newMigration050IsolatedMySQLVerified": true,
+    "sourceOnlyCoreLedger": "001–050",
+    "sourceOnlyHepLedger": "V001–V003"
+  },
+  "macosEntryApps": [
+    {
+      "name": "康复管理系统.app",
+      "url": "https://127.0.0.1:18443/login",
+      "scope": "verified existing signed browser entry; not a standalone installer or acceptance"
+    },
+    {
+      "name": "Owner 机构管理台.app",
+      "url": "https://127.0.0.1:9444/owner/console",
+      "scope": "verified existing signed browser entry; not a standalone installer or acceptance"
+    }
+  ],
+  "recovery": {
+    "scope": "Encrypted streaming archive tests and independent stopped synthetic MySQL volume restore; old R4 full capture adapter still missing",
+    "fullCurrentRecoveryVerified": false,
+    "independentAuthorityRestorable": false,
+    "syntheticMotionApplicationRestoreVerified": true,
+    "archivePrimitiveVerified": true,
+    "syntheticColdMySQLRestoreVerified": true
+  },
+  "missing": [
+    "authenticated cold capture provider and complete real R4 restore with protected references",
+    "approved V2 bootstrap and V1 entrypoint compatibility",
+    "actual isolated installation and retained-data upgrade / rollback",
+    "real restored-target database ledgers and readback",
+    "actual same-package authorized clinical/browser/phone business acceptance",
+    "original readiness checker green",
+    "actual host-VM trusted transport and production restored namespace/custodian configuration; isolated container transport passed only"
+  ],
+  "aiEnabled": false,
+  "parentCandidate": {
+    "id": "R4.1-20261201-C5",
+    "manifestSha256": "a9af22bd2d3c64dbb5024595e18484e200d1639d0674cd030bc196967879b6ba"
+  },
+  "installKit": {
+    "imageArchive": "images.tar.gz",
+    "imageMap": "image-map.json",
+    "composeImageOverride": "compose-image-override.json",
+    "ownerControl": "owner-runtime/owner/maintenance-v2-control.mjs",
+    "configuration": "operator-config.example.json",
+    "liveInstallAuthorized": false,
+    "scope": "Exact detached payload verification/import only; no service installation or startup. C5 archive unchanged, no reimport.",
+    "archiveSha256": "65cade1caceb7730c1a02d30a3138f151bde8a446ae8707ec3c5856e19585dee",
+    "archiveBytes": 3954929232,
+    "archiveImageConfigIds": [
+      "sha256:029481caf504ed5f0db544a56f648e4ecbb51cacc5cc9d90db09e78b6ac85f4f",
+      "sha256:4ab05801a605362b921756ce9dff4893add29c678076fe49a72d8cc3278806c6",
+      "sha256:54a7dd40c90b401f61ecf5929d9431b790e86ee3ce5ed6e041040100e1250f72",
+      "sha256:62aa277216848e18f776a77fbbcccae835e5f3ec91191cb3160ab95887b8bcd4",
+      "sha256:665630bd5013eb631faab1e463f77e8df3814fd300bbb01219cf2d11a254067a",
+      "sha256:702fee2319377be6df6060a8f620729a8710648118db85dc6a7b6a8924f620f6"
+    ],
+    "archiveVerified": true,
+    "userConditionalReplacementAuthorization": true,
+    "operatorStatusVerifiedOnR4": true,
+    "composeOverrideReadOnlyVerified": false,
+    "selectedImagePlatforms": {
+      "core": "linux/arm64",
+      "staff": "linux/arm64",
+      "hep": "linux/arm64",
+      "motion": "linux/amd64",
+      "core-db": "linux/arm64",
+      "hep-db": "linux/arm64",
+      "redis": "linux/arm64"
+    },
+    "stageEntrypoint": "r41_stage_kit.py"
+  },
+  "mobileAccess": {
+    "defaultEnabled": false,
+    "networkMode": "approved-private-wifi-only",
+    "networkConfigured": false,
+    "actualMobileAcceptance": false,
+    "actualBrowserAcceptance": false,
+    "roleManagement": "existing registered institution contact_user_id plus tenant_admin, desktop only",
+    "sessionBinding": "trusted private gateway and server-owned policy revision in OAuth2 scopes",
+    "phoneBusinessScope": "selected main-system routes; standalone HEP/Motion session handoff intentionally not opened",
+    "gatewaySyntaxTest": true,
+    "r4MountedGatewayPatchReviewOnly": true,
+    "migrationAppliedToDaily": false
+  },
+  "motionComponentParent": {
+    "sourceRevision": "7b0234e22581466c600b3f0ca793d323ee888070",
+    "imageId": "sha256:a06f6f4836bb28bfd9b8a8da897bcfbdd3b244f9c31014f7017446ce4f5a642d",
+    "scope": "C4 application bytes unchanged, C5 native runtime rebuild"
+  },
+  "detachedOwnerTransport": {
+    "qualification": "PASSED_SCOPED",
+    "runId": "ec182231e261701ceee0b512",
+    "receiptSha256": "e19649b4348ee31eb4d12815c0087d5696e731f0c277878714d2e63d58860c17",
+    "ownerOnlineHttp": 201,
+    "offlineHttp": 503,
+    "retryHttp": 201,
+    "duplicateIdempotent": true,
+    "negativeDenials": 4,
+    "hostPorts": false,
+    "fullInstallVerified": false,
+    "productionAdmitted": false
+  }
+}
