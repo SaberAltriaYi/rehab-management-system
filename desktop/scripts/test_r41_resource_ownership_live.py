@@ -9,11 +9,13 @@ import argparse
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import uuid
 from unittest.mock import patch
 from r41_fresh_install import Installer, LABEL, C11_PIN
 from r41_stage_kit import check, sha256
+from r41_application_runtime import application_binds, native_create_args, verify_created_environment
 
 
 def main():
@@ -82,12 +84,23 @@ def main():
                 "core_import":{"status":"INTENT","requestId":"b"*64},
                 "applications":{"status":"INTENT","requestId":"c"*64}}}
             i.state["extendedResources"]={}
-            marker=root/"inert-marker.conf"
-            marker.write_text("# metadata only; this container is never started\n")
+            # Exercise the new real create-command compiler for Staff
+            # using the exact non-secret C11 source config, never a
+            # generated authorization or signature. TLS is absent and
+            # the test container remains stopped. No production creator
+            # admission or test grant enters the actual install journal.
+            config=root/"application-config"
+            config.mkdir(mode=0o700)
+            (config/"tls").mkdir(mode=0o700)
+            nginx=config/"nginx.conf"
+            nginx.write_bytes(subprocess.check_output([
+                "git","-C",str(Path(__file__).resolve().parents[2]),"show",
+                m["components"]["staff"]["sourceRevision"]+":deploy/internal/nginx.conf"]))
+            check(sha256(nginx)==m["components"]["staff"]["contentVerification"]["nginxConfigSha256"],
+                  "TEST_STAFF_CONFIG_PIN")
             for service in services:
                 name=project+"-"+service+"-1"
-                binds=([{"source":str(marker),"destination":"/etc/nginx/conf.d/inert-marker.conf",
-                          "readOnly":True}] if service=="staff" else [])
+                binds=application_binds(config,"staff") if service=="staff" else []
                 d={"operationId":op,"manifestSha256":pin,"service":service,
                    "image":plan["images"][service],"binds":binds}
                 i.state["intents"][name]="container"
@@ -104,7 +117,14 @@ def main():
                         cmd+=["--mount","type=volume,src="+slot["name"]+",dst="+slot["destination"]]
                 for b in binds:
                     cmd+=["--mount","type=bind,src="+b["source"]+",dst="+b["destination"]+",readonly"]
-                created[name]=i.docker(*cmd,d["image"])
+                if service=="staff":
+                    # Test the same compiler used by Installer.resource;
+                    # do not feed this fixture to the formal authority.
+                    created[name]=i.docker(*native_create_args(i,service,d))
+                    verify_created_environment(i,service,created[name],"TEST_ONLY")
+                    passed.append("native-staff-create-and-environment-readback")
+                else:
+                    created[name]=i.docker(*cmd,d["image"])
                 check(i.inspect("container",created[name],"{{.State.Status}}")=="created",
                       "TEST_CONTAINER_MUST_NOT_RUN")
                 reopen()  # Lost-create response: recover only actual ID.
@@ -118,9 +138,10 @@ def main():
             passed.append("same-receipts-on-reopen")
             name=project+"-staff-1"
             d=i.state["extendedResources"][name]
-            d["binds"][0]["destination"]="/etc/nginx/conf.d/different.conf"
+            original_destination=d["binds"][0]["destination"]
+            d["binds"][0]["destination"]="/etc/nginx/different"
             expect("INSTALL_EXTENDED_MOUNT_DRIFT",i.check_resources)
-            d["binds"][0]["destination"]="/etc/nginx/conf.d/inert-marker.conf"
+            d["binds"][0]["destination"]=original_destination
             d["operationId"]="d"*32
             expect("INSTALL_EXTENDED_DECLARATION_BINDING",i.check_resources)
             d["operationId"]=op

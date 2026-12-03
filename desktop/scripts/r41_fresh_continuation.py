@@ -72,7 +72,7 @@ class UnboundAuthority:
 
 
 def advance(state, save, authority, revalidate_delivery, *,
-            native_readback=None, native_start=None):
+            native_readback=None, native_create=None, native_start=None):
     """Advance only from independently observed, operation-bound outcomes.
 
     The injected authority interface is an internal implementation seam,
@@ -169,6 +169,26 @@ def advance(state, save, authority, revalidate_delivery, *,
                 steps[stage]={"requestId":request_id,"status":"LOCAL_INTENT"}
                 save()
             return {"stage":stage,"status":"WAITING_LOCAL_AUTH","reason":blocked}
+        if status=="READY_FOR_NATIVE_CREATE":
+            # Configuration is supplied by the same independently
+            # observing authority, not by an external CLI flag or
+            # caller-authored journal. No SQL or service starts here.
+            check(stage=="applications" and native_create is not None
+                  and isinstance(observation.get("configuration"),dict),
+                  "CONTINUATION_NATIVE_CREATE_UNAVAILABLE")
+            if entry is None:
+                steps[stage]={"requestId":request_id,"status":"INTENT"}
+                save()
+            try:
+                result=native_create(request,observation["configuration"])
+            except Exception:
+                steps[stage]["status"]="OUTCOME_UNKNOWN"
+                save()
+                return {"stage":stage,"status":"UNKNOWN",
+                        "reason":"CONTINUATION_NATIVE_CREATE_RESULT_UNKNOWN"}
+            return {"stage":stage,"status":"AWAITING_READBACK",
+                    "reason":"CONTINUATION_AUTHORITY_READBACK_REQUIRED",
+                    "nativeCreationStatus":result["status"]}
         if status=="READY_FOR_NATIVE_START":
             # Only the formal authority may report that it has provisioned
             # and admitted the exact application containers. This is not

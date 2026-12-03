@@ -1,14 +1,18 @@
-"""Native lifecycle for an already provisioned, authorized R4.1 review.
+"""Native stopped application creation and lifecycle for R4.1 review.
 
-No creation of containers, migration, credentials, policy, trust, ports,
-or identity. The formal installation authority must provision resources
-and approve the start/restart of the exact containers. Not a CLI bypass.
+No Core database creation/import, migration, credential or signing
+generation, trust mutation, published ports, or identity enrollment.
+The formal installation authority must supply actual verified inputs
+and approve the creation/start/restart of the exact application resources.
 """
 from __future__ import annotations
 import json
+import os
+import re
+import stat
 from pathlib import Path
 import time
-from r41_stage_kit import check, HEX
+from r41_stage_kit import check, HEX, sha256
 from r41_fresh_install_inputs import NEW
 from r41_fresh_continuation import digest
 
@@ -16,6 +20,227 @@ ORDER = ("staff", "core", "hep", "motion")
 PORTS = {"core":48080,"hep":8088,"motion":8806}
 HEALTH = {"core":"/actuator/health","hep":"/health","motion":"/api/health"}
 LABEL = "com.saber.rehab.fresh-install"
+
+# Fixed new-deployment paths. The legitimate material/configuration
+# provider supplies their contents; this module never issues a license,
+# creates a key or signs a policy. No input controls a Docker command.
+COMMON_BINDS = (
+    ("policy", "/run/r8-policy", True),
+    ("v2-policy", "/run/r41-v2-policy", True),
+    ("v2-public.pem", "/run/r41-v2-public.pem", True),
+)
+MATERIAL_MEMBERS = {
+    "tls": {"ca.crt","server.crt","server.key"},
+    "policy": {"policy.json","policy.sig","public.pem"},
+    "core-key": {"jwt.pem"},
+    "trust": {"trust.p12"},
+}
+SERVICE_ENV = {
+    "core": {
+        "SPRING_PROFILES_ACTIVE","YUDAO_DEPLOYMENT_MODE","DB_HOST","DB_NAME",
+        "DB_USERNAME","DB_PASSWORD","REDIS_HOST","REDIS_PASSWORD","DB_POOL_MAX_ACTIVE",
+        "YUDAO_PROVISIONING_ENABLED","YUDAO_UNIFIED_REGISTRATION_A_ENABLED",
+        "YUDAO_PROVISIONING_TOKEN","REHAB_HEP_BRIDGE_ENABLED","REHAB_HEP_BRIDGE_TOKEN",
+        "REHAB_HEP_INTERNAL_BASE_URL","REHAB_HEP_JWT_ISSUER","REHAB_HEP_JWT_PRIVATE_KEY_FILE",
+        "HEP_ONBOARDING_TOKEN","REHAB_CORE_BRIDGE_TOKEN","REHAB_ASSESSMENT_SERVICE_URL",
+        "REHAB_ASSESSMENT_PUBLIC_URL","YUDAO_REHAB_PATIENT_AUTH_INVITATION_SECRET",
+        "SERVER_SERVLET_SESSION_PERSISTENT"},
+    "hep": {
+        "HEP_DB_URL","HEP_DB_USER","HEP_DB_PASSWORD","HEP_JWT_ISSUER",
+        "HEP_JWT_JWKS_URI","HEP_CORE_BASE_URL","HEP_CORE_INTEGRATION_TOKEN",
+        "HEP_ONBOARDING_TOKEN","HEP_MEDIA_ROOT","HEP_MEDIA_TICKET_KEY","JAVA_TOOL_OPTIONS"},
+    "motion": {"REHAB_CORE_BRIDGE_TOKEN"},
+}
+
+
+def application_binds(root, service):
+    check(service in ORDER,"APP_CREATE_UNKNOWN_SERVICE")
+    if service=="staff":
+        specs=(("tls","/etc/nginx/tls",True),
+               ("nginx.conf","/etc/nginx/conf.d/default.conf",True))
+    else:
+        specs=COMMON_BINDS+((f"v2-state/{service}","/run/r41-v2-state",False),)
+        if service=="core":
+            specs+=(("core-key","/run/r8-key",True),)
+        elif service=="hep":
+            specs+=(("trust","/run/r8-tls",True),)
+    return [{"source":str(root/n),"destination":dst,"readOnly":ro}
+            for n,dst,ro in specs]
+
+
+def private_material(path, root, *, directory=False):
+    check(path.exists() and not path.is_symlink(),"APP_CREATE_MATERIAL_REQUIRED")
+    s=path.lstat()
+    check(path.resolve()==path and path.is_relative_to(root)
+          and s.st_uid==os.getuid() and not s.st_mode & 0o022
+          and (stat.S_ISDIR(s.st_mode) if directory else stat.S_ISREG(s.st_mode)),
+          "APP_CREATE_MATERIAL_SCOPE")
+    if not directory:
+        check(s.st_nlink==1 and 0<s.st_size<=16*1024*1024,
+              "APP_CREATE_MATERIAL_FILE")
+
+
+def configuration_files(i, *, allow_started_state=False):
+    """Inventory only exact new-deployment configuration material.
+
+    This is byte integrity, not signature, trust or startup authorization.
+    The formal authority must validate the actual contents independently.
+    Mutable per-service V2 state is deliberately excluded from the pins
+    and must be empty before creation/initial startup.
+    """
+    root=i.root/"application-config"
+    private_material(root,i.root,directory=True)
+    check(not root.stat().st_mode & 0o077,"APP_CREATE_PRIVATE_CONFIG_ROOT")
+    paths=set()
+    for service in ORDER:
+        for bind in application_binds(root,service):
+            p=Path(bind["source"])
+            if not bind["readOnly"]:
+                private_material(p,root,directory=True)
+                check(allow_started_state or not any(p.iterdir()),"APP_CREATE_STATE_NOT_EMPTY")
+                continue
+            rel=p.relative_to(root).as_posix()
+            if rel in MATERIAL_MEMBERS or rel=="v2-policy":
+                private_material(p,root,directory=True)
+                files=list(p.iterdir())
+                expected=MATERIAL_MEMBERS.get(rel,set())
+                check({f.name for f in files}==expected,"APP_CREATE_MATERIAL_MEMBERS")
+                for child in files:
+                    private_material(child,root)
+                paths.update(files)
+            else:
+                private_material(p,root)
+                paths.add(p)
+        if service!="staff":
+            p=root/(service+".env")
+            private_material(p,root)
+            check(not p.stat().st_mode & 0o077,"APP_CREATE_ENV_PRIVATE")
+            paths.add(p)
+    return {p.relative_to(root).as_posix():sha256(p) for p in sorted(paths)}
+
+
+def validate_application_environment(i, service, deployment):
+    """Check fixed routing/gate values without emitting credentials."""
+    p=i.root/"application-config"/(service+".env")
+    values={}
+    for line in p.read_text().splitlines():
+        if not line or line.startswith("#"):
+            continue
+        key,sep,value=line.partition("=")
+        check(sep and re.fullmatch(r"[A-Z][A-Z0-9_]*",key) and key not in values
+              and value and "\x00" not in value,"APP_CREATE_ENV_FORMAT")
+        values[key]=value
+    required={
+        "REHAB_V6_GATE_ENABLED":"true",
+        "REHAB_V6_GATE_DIRECTORY":"/run/r8-policy",
+        "REHAB_V6_GATE_PUBLIC_KEY_FILE":"/run/r8-policy/public.pem",
+        "REHAB_MAINTENANCE_V2_ENABLED":"true",
+        "REHAB_MAINTENANCE_V2_DIRECTORY":"/run/r41-v2-policy",
+        "REHAB_MAINTENANCE_V2_PUBLIC_KEY_FILE":"/run/r41-v2-public.pem",
+        "REHAB_MAINTENANCE_V2_STATE_FILE":"/run/r41-v2-state/state.json",
+        "REHAB_MAINTENANCE_V2_DEPLOYMENT":deployment,
+        "OPENAI_ENABLE_AI_ANALYSIS":"false",
+    }
+    check(set(values)<=set(required)|SERVICE_ENV[service],"APP_CREATE_UNKNOWN_ENV_FIELD")
+    if service=="core":
+        required.update(SPRING_PROFILES_ACTIVE="internal",YUDAO_DEPLOYMENT_MODE="saas",
+                        DB_HOST="core-db",DB_NAME="rehab_core",REDIS_HOST="redis",
+                        YUDAO_PROVISIONING_ENABLED="true",YUDAO_UNIFIED_REGISTRATION_A_ENABLED="true",
+                        REHAB_HEP_BRIDGE_ENABLED="true",
+                        REHAB_HEP_INTERNAL_BASE_URL="http://127.0.0.1:8088",
+                        REHAB_ASSESSMENT_SERVICE_URL="http://127.0.0.1:8806",
+                        SERVER_SERVLET_SESSION_PERSISTENT="false",
+                        REHAB_HEP_JWT_PRIVATE_KEY_FILE="/run/r8-key/jwt.pem")
+    elif service=="hep":
+        check(values.get("HEP_DB_URL","").startswith("jdbc:mysql://hep-db:3306/rehab_hep?"),
+              "APP_CREATE_HEP_DATABASE_SCOPE")
+        required.update(HEP_MEDIA_ROOT="/app/media")
+    check(all(values.get(k)==v for k,v in required.items()),"APP_CREATE_GATE_OR_TARGET_DRIFT")
+    check((SERVICE_ENV[service]-{"DB_POOL_MAX_ACTIVE"})<=set(values),
+          "APP_CREATE_REQUIRED_ENV_MISSING")
+    # Configuration is independently checked by the formal authority.
+    # Do not accept environment-based executable/runtime injection here.
+    check(not (set(values)&{"PATH","LD_PRELOAD","LD_LIBRARY_PATH","BASH_ENV","ENV",
+                           "JAVA_OPTS","JDK_JAVA_OPTIONS","PYTHONPATH","PYTHONHOME"}),
+          "APP_CREATE_UNEXPECTED_EXECUTION_ENV")
+    if "JAVA_TOOL_OPTIONS" in values:
+        check(service=="hep" and re.fullmatch(
+            r"-Djavax\.net\.ssl\.trustStore=/run/r8-tls/trust\.p12 -Djavax\.net\.ssl\.trustStoreType=PKCS12 -Djavax\.net\.ssl\.trustStorePassword=[A-Za-z0-9_-]+",
+            values["JAVA_TOOL_OPTIONS"]),"APP_CREATE_JAVA_OPTIONS_SCOPE")
+    return values
+
+
+def validate_environment_set(i, deployment):
+    values={s:validate_application_environment(i,s,deployment) for s in ORDER[1:]}
+    core,hep,motion=(values[s] for s in ORDER[1:])
+    issuer=core["REHAB_HEP_JWT_ISSUER"]
+    check(re.fullmatch(r"https://127\.0\.0\.1(?::[0-9]{1,5})?",issuer)
+          and hep["HEP_JWT_ISSUER"]==issuer and hep["HEP_CORE_BASE_URL"]==issuer
+          and hep["HEP_JWT_JWKS_URI"]==issuer+"/admin-api/rehab/hep-auth/jwks"
+          and re.fullmatch(r"https://127\.0\.0\.1(?::[0-9]{1,5})?",
+                           core["REHAB_ASSESSMENT_PUBLIC_URL"]),
+          "APP_CREATE_INTERNAL_ORIGIN_MISMATCH")
+    check(core["REHAB_HEP_BRIDGE_TOKEN"]==hep["HEP_CORE_INTEGRATION_TOKEN"]
+          and core["HEP_ONBOARDING_TOKEN"]==hep["HEP_ONBOARDING_TOKEN"]
+          and core["REHAB_CORE_BRIDGE_TOKEN"]==motion["REHAB_CORE_BRIDGE_TOKEN"],
+          "APP_CREATE_BRIDGE_CONFIGURATION_MISMATCH")
+
+
+def native_create_args(i, service, declaration):
+    """Compile exact stopped container creation, without arbitrary flags."""
+    check(service in ORDER and declaration["service"]==service,
+          "APP_CREATE_UNKNOWN_SERVICE")
+    name=i.project+"-"+service+"-1"
+    root=i.root/"application-config"
+    check(not any(c in str(root) for c in (",","\n","\r")),"APP_CREATE_MOUNT_PATH_FORMAT")
+    check(declaration["binds"]==application_binds(root,service),
+          "APP_CREATE_FIXED_BINDS_REQUIRED")
+    namespace=i.network
+    if service!="staff":
+        staff=i.project+"-staff-1"
+        receipt=i.state["receipts"].get(staff,{})
+        ident=receipt.get("id","")
+        check(HEX.fullmatch(ident) and i.inspect("container",staff,"{{.Id}}")==ident,
+              "APP_CREATE_STAFF_RECEIPT_REQUIRED")
+        namespace="container:"+ident
+    args=["create","--name",name,"--pull","never","--platform",i.plan["platforms"][service],
+          "--network",namespace,"--restart","no",*i.labels(),
+          "--label","com.docker.compose.project="+i.project,
+          "--label","com.docker.compose.service="+service]
+    if service=="staff":
+        # The exact C11 embedded nginx configuration references 'server'.
+        args+=["--network-alias","server","--network-alias","staff","--memory","128m"]
+    else:
+        args+=["--memory",{"core":"1800m","hep":"800m","motion":"512m"}[service],
+               "--env-file",str(root/(service+".env"))]
+    for slot in i.plan["volumeSlots"]:
+        if slot["service"]==service:
+            args+=["--mount","type=volume,src="+slot["name"]+",dst="+slot["destination"]+",volume-nocopy"]
+    for b in declaration["binds"]:
+        args+=["--mount","type=bind,src="+b["source"]+",dst="+b["destination"]+
+               (",readonly" if b["readOnly"] else "")]
+    return args+[i.plan["images"][service]]
+
+
+def verify_created_environment(i, service, ident, deployment):
+    expected={} if service=="staff" else validate_application_environment(i,service,deployment)
+    # Only the exact new operation's already-verified container is
+    # inspected. Compare in memory; never output environment values.
+    env=json.loads(i.inspect("container",ident,"{{json .Config.Env}}")) or []
+    actual={}
+    for item in env:
+        k,sep,v=item.partition("=")
+        check(sep and k not in actual,"APP_CREATE_ENV_DUPLICATE")
+        actual[k]=v
+    image_env=json.loads(i.docker("image","inspect","--platform",i.plan["platforms"][service],
+                         "--format","{{json .Config.Env}}",i.plan["images"][service])) or []
+    baseline={}
+    for item in image_env:
+        k,sep,v=item.partition("=")
+        check(sep and k not in baseline,"APP_CREATE_IMAGE_ENV_FORMAT")
+        baseline[k]=v
+    baseline.update(expected)
+    check(actual==baseline,"APP_CREATE_CONTAINER_ENV_DRIFT")
 
 
 def native_images(i):

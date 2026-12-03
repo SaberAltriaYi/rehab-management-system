@@ -1,10 +1,13 @@
 """Lifecycle and readback tests; no actual application start or SQL."""
 import json
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from r41_application_runtime import ORDER, start_next, review_scope, probe
+from r41_application_runtime import (ORDER, start_next, review_scope, probe,
+    application_binds, native_create_args, configuration_files,
+    validate_application_environment)
 from r41_fresh_install_inputs import NEW
 
 
@@ -104,6 +107,87 @@ class ApplicationRuntimeTest(unittest.TestCase):
         self.assertEqual(self.i.docker.call_count,4)
         self.assertEqual(self.start(),result)
         self.assertEqual(self.i.docker.call_count,4)
+
+
+class NativeCreationTest(unittest.TestCase):
+    """Pure configuration tests; no signing material, authority or SQL."""
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name).resolve()
+        self.config=self.root/"application-config"
+        self.config.mkdir(mode=0o700)
+        self.i=SimpleNamespace(root=self.root,project="inert-test",network="inert-test-net",
+            plan={"images":{s:"sha256:"+"a"*64 for s in ORDER},
+                  "platforms":{s:"linux/arm64" for s in ORDER},
+                  "volumeSlots":[{"service":"motion","name":"inert-test-data","destination":"/data"}]},
+            state={"receipts":{"inert-test-staff-1":{"id":"b"*64}}},
+            inspect=Mock(return_value="b"*64),labels=lambda:["--label","test-only=true"])
+        self.deployment="INERT_TEST_DEPLOYMENT"
+        self.motion_env={
+            "REHAB_V6_GATE_ENABLED":"true",
+            "REHAB_V6_GATE_DIRECTORY":"/run/r8-policy",
+            "REHAB_V6_GATE_PUBLIC_KEY_FILE":"/run/r8-policy/public.pem",
+            "REHAB_MAINTENANCE_V2_ENABLED":"true",
+            "REHAB_MAINTENANCE_V2_DIRECTORY":"/run/r41-v2-policy",
+            "REHAB_MAINTENANCE_V2_PUBLIC_KEY_FILE":"/run/r41-v2-public.pem",
+            "REHAB_MAINTENANCE_V2_STATE_FILE":"/run/r41-v2-state/state.json",
+            "REHAB_MAINTENANCE_V2_DEPLOYMENT":self.deployment,
+            "OPENAI_ENABLE_AI_ANALYSIS":"false",
+            "REHAB_CORE_BRIDGE_TOKEN":"INERT_PARSER_TEST_ONLY"}
+
+    def write_env(self,extra=""):
+        p=self.config/"motion.env"
+        p.write_text("".join(k+"="+v+"\n" for k,v in self.motion_env.items())+extra)
+        p.chmod(0o600)
+
+    def test_missing_config_material_is_not_admitted(self):
+        with self.assertRaisesRegex(ValueError,"APP_CREATE_MATERIAL_REQUIRED"):
+            configuration_files(self.i)
+
+    def test_native_create_no_arbitrary_command_or_published_ports(self):
+        for service in ORDER:
+            declaration={"service":service,"binds":application_binds(self.config,service)}
+            args=native_create_args(self.i,service,declaration)
+            self.assertEqual(args[0],"create")
+            self.assertEqual(args[-1],self.i.plan["images"][service])
+            self.assertNotIn("--entrypoint",args)
+            self.assertNotIn("--privileged",args)
+            self.assertNotIn("--publish",args)
+            self.assertNotIn("--publish-all",args)
+            self.assertEqual(args[args.index("--network")+1],
+                             self.i.network if service=="staff" else "container:"+"b"*64)
+            if service=="motion":
+                self.assertIn("type=volume,src=inert-test-data,dst=/data,volume-nocopy",args)
+
+    def test_foreign_bind_refused(self):
+        declaration={"service":"staff","binds":application_binds(self.config,"staff")}
+        declaration["binds"][0]["source"]="/tmp/foreign"
+        with self.assertRaisesRegex(ValueError,"APP_CREATE_FIXED_BINDS_REQUIRED"):
+            native_create_args(self.i,"staff",declaration)
+
+    def test_inert_motion_env_parser(self):
+        self.write_env()
+        self.assertEqual(validate_application_environment(self.i,"motion",self.deployment),self.motion_env)
+
+    def test_ai_or_gate_changes_refused(self):
+        for key,value in (("OPENAI_ENABLE_AI_ANALYSIS","true"),("REHAB_V6_GATE_ENABLED","false"),
+                          ("REHAB_MAINTENANCE_V2_DEPLOYMENT","OTHER")):
+            with self.subTest(key=key):
+                old=self.motion_env[key]
+                self.motion_env[key]=value
+                self.write_env()
+                with self.assertRaisesRegex(ValueError,"APP_CREATE_GATE_OR_TARGET_DRIFT"):
+                    validate_application_environment(self.i,"motion",self.deployment)
+                self.motion_env[key]=old
+
+    def test_duplicate_or_unexpected_environment_refused(self):
+        for extra,code in (("OPENAI_ENABLE_AI_ANALYSIS=true\n","APP_CREATE_ENV_FORMAT"),
+                           ("LD_PRELOAD=/tmp/inert\n","APP_CREATE_UNKNOWN_ENV_FIELD")):
+            with self.subTest(code=code):
+                self.write_env(extra)
+                with self.assertRaisesRegex(ValueError,code):
+                    validate_application_environment(self.i,"motion",self.deployment)
 
 
 class NativeStatusTest(unittest.TestCase):

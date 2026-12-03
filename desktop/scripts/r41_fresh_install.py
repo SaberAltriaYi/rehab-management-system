@@ -497,10 +497,22 @@ class Installer:
     def resource(self, kind, name, args):
         allowed={"network":[self.network],"volume":self.volume_names,
                  "container":[self.redis,self.hep_db]}
-        # Extended declarations are read-only admission evidence. Do not
-        # add an alternative Core/app creation route to this generic helper
-        # until the actual authorized provisioner has been bound.
-        check(kind in allowed and name in allowed[kind],"INSTALL_RESOURCE_CREATOR_UNBOUND")
+        service=self.service_containers().get(name) if kind=="container" else None
+        creating_app=(service in application_runtime.ORDER and args is None
+                      and getattr(self,"_application_creation",None) is not None
+                      and self.state.get("applicationConfiguration")==self._application_creation)
+        # Only the internal fixed native app creator may extend this
+        # helper. Arbitrary create commands, Core DB creation/import and
+        # unknown resources remain rejected.
+        check(creating_app or (kind in allowed and name in allowed[kind]),
+              "INSTALL_RESOURCE_CREATOR_UNBOUND")
+        if creating_app:
+            d=self.extended_declarations().get(name)
+            check(d is not None,"APP_CREATE_DECLARATION_REQUIRED")
+            self.check_resources()
+            check(application_runtime.configuration_files(self)==self._application_creation["files"],
+                  "APP_CREATE_CONFIGURATION_DRIFT")
+            args=application_runtime.native_create_args(self,service,d)
         if name not in self.state["intents"]:
             check(name not in self.names(kind), "INSTALL_TARGET_OCCUPIED")
             self.state["intents"][name] = kind
@@ -524,6 +536,12 @@ class Installer:
             receipt["createdAt"] = self.inspect(kind, name, "{{.CreatedAt}}")
             check(self.inspect(kind, name, "{{.Driver}}") == "local", "INSTALL_VOLUME_DRIVER")
         check(self.state["receipts"].get(name, receipt) == receipt, "INSTALL_RESOURCE_CHANGED")
+        if creating_app:
+            check(self.verify_extended_container(name,d,self.names("container"))==receipt["id"]
+                  and self.inspect("container",receipt["id"],"{{.State.Status}}")=="created",
+                  "APP_CREATE_STOPPED_CONTAINER_REQUIRED")
+            application_runtime.verify_created_environment(self,service,receipt["id"],
+                                                            self.state["deployment"])
         self.state["receipts"][name] = receipt
         self.save()
 
@@ -604,6 +622,84 @@ class Installer:
         """Read-only stage adapter entry, not an import or admission grant."""
         return core_readback.read_live(self)
 
+    def prepare_application_resources(self, request, configuration):
+        """Actual fixed create-only implementation, after formal admission.
+
+        The existing stage driver calls this only on an independently
+        observed READY_FOR_NATIVE_CREATE. No configuration receipt grants
+        Core import, application startup, or V2/Owner authority.
+        """
+        application_runtime.review_scope(self)
+        request_id=continuation.digest(request)
+        entry=self.state["continuation"]["steps"].get("applications",{})
+        check(request["stage"]=="applications" and entry.get("requestId")==request_id
+              and entry.get("status") in ("INTENT","OUTCOME_UNKNOWN")
+              and request["binding"]==self.state["continuation"]["binding"],
+              "APP_CREATE_REQUEST_MISMATCH")
+        check(not self.state.get("applicationStartIntents"),"APP_CREATE_AFTER_START_DENIED")
+        check(isinstance(configuration,dict) and set(configuration)=={
+                  "schema","requestId","deployment","files"}
+              and configuration["schema"]=="rehab.r41.application-config/1"
+              and configuration["requestId"]==request_id
+              and isinstance(configuration["deployment"],str)
+              and re.fullmatch(r"[A-Za-z0-9_-]{8,80}",configuration["deployment"]),
+              "APP_CREATE_CONFIGURATION_BINDING")
+        pins=application_runtime.configuration_files(self)
+        check(pins==configuration["files"],"APP_CREATE_CONFIGURATION_DRIFT")
+        deployment=configuration["deployment"]
+        check(self.state.get("deployment",deployment)==deployment
+              and self.state.get("applicationConfiguration",configuration)==configuration,
+              "APP_CREATE_CONFIGURATION_CHANGED")
+        application_runtime.validate_environment_set(self,deployment)
+        self.check_resources()
+        check(set(self.volume_names+[self.network])<=set(self.state["receipts"]),
+              "APP_CREATE_PREPARED_STORAGE_REQUIRED")
+        declarations=dict(self.state.get("extendedResources",{}))
+        intents=dict(self.state["intents"])
+        # Declare every application resource before any create. The
+        # original journal, lock and receipt recovery own the operation.
+        for service in application_runtime.ORDER:
+            name=self.project+"-"+service+"-1"
+            d={"operationId":self.state["operationId"],"manifestSha256":self.candidate_pin,
+               "service":service,"image":self.plan["images"][service],
+               "binds":application_runtime.application_binds(self.root/"application-config",service)}
+            check(declarations.get(name,d)==d,"APP_CREATE_DECLARATION_CHANGED")
+            if name not in declarations:
+                check(name not in self.names("container"),"INSTALL_TARGET_OCCUPIED")
+            declarations[name]=d
+            check(intents.get(name,"container")=="container",
+                  "INSTALL_INTENT_CONFLICT")
+            intents[name]="container"
+        # Validate the entire candidate journal before publishing any
+        # declaration. A pre-create error must not leave half a plan.
+        prior=self.state
+        self.state={**prior,"extendedResources":declarations,"intents":intents,
+                    "deployment":deployment,"applicationConfiguration":configuration}
+        try:
+            self.extended_declarations()
+            self.save()
+        except BaseException:
+            self.state=prior
+            raise
+        # Preserve the shared journal reference held by advance().
+        prior.update(self.state)
+        self.state=prior
+        self._application_creation=configuration
+        try:
+            for service in application_runtime.ORDER:
+                # Revalidate the independently supplied private material
+                # before each native mutation, not just once at admission.
+                check(application_runtime.configuration_files(self)==pins,
+                      "APP_CREATE_CONFIGURATION_DRIFT")
+                self.resource("container",self.project+"-"+service+"-1",None)
+        finally:
+            self._application_creation=None
+        self.check_resources()
+        return {"status":"PREPARED_STOPPED","containerIds":{
+                s:self.state["receipts"][self.project+"-"+s+"-1"]["id"]
+                for s in application_runtime.ORDER},"configurationSha256":continuation.digest(configuration),
+                "applicationStartupAllowed":False,"genesisAuthorized":False}
+
     def start_prepared_applications(self, authority, request):
         """Internal native lifecycle; not an independent CLI authorization.
 
@@ -611,6 +707,16 @@ class Installer:
         declared topology and current resource receipts on every call.
         """
         self.check_resources()
+        config=self.state.get("applicationConfiguration")
+        if config is not None:
+            check(application_runtime.configuration_files(self,
+                    allow_started_state=bool(self.state.get("applicationStartIntents")))==config["files"],
+                  "APP_CREATE_CONFIGURATION_DRIFT")
+            application_runtime.validate_environment_set(self,config["deployment"])
+            for service in application_runtime.ORDER:
+                name=self.project+"-"+service+"-1"
+                ident=self.state["receipts"][name]["id"]
+                application_runtime.verify_created_environment(self,service,ident,config["deployment"])
         return application_runtime.start_next(self, authority, request)
 
     def continue_install(self):
@@ -633,6 +739,7 @@ class Installer:
         return continuation.advance(self.state,self.save,
                     continuation.UnboundAuthority(),revalidate,
                     native_readback=self.read_core_database,
+                    native_create=self.prepare_application_resources,
                     native_start=self.start_prepared_applications)
 
     def cleanup(self):

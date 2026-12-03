@@ -218,6 +218,29 @@ class ContinuationTest(unittest.TestCase):
         native.assert_called_once()
         start.assert_called_once()
 
+    def test_create_dispatch_keeps_stage_pending(self):
+        # Inert routing only; never supply this observation to a real
+        # installation authority or execute a Docker command.
+        self.complete("core_import")
+        self.complete("core_readback")
+        original=self.authority.observe
+        def observe(stage,request):
+            row=original(stage,request)
+            if stage=="applications":
+                row.update(status="READY_FOR_NATIVE_CREATE",configuration={"inert":True})
+            return row
+        self.authority.observe=observe
+        def create(request,configuration):
+            self.assertEqual(self.state["continuation"]["steps"]["applications"]["status"],"INTENT")
+            return {"status":"PREPARED_STOPPED"}
+        creator=Mock(side_effect=create)
+        result=advance(self.state,self.save,self.authority,self.revalidate,
+                       native_create=creator)
+        creator.assert_called_once()
+        self.assertEqual(result["nativeCreationStatus"],"PREPARED_STOPPED")
+        self.assertEqual(self.state["continuation"]["steps"]["applications"]["status"],"INTENT")
+        self.assertNotIn("owner",self.state["continuation"]["steps"])
+
     def test_preparation_and_cleanup_refuse_unreconciled_intent(self):
         i=Installer.__new__(Installer)
         i.state=initial()

@@ -30,6 +30,62 @@ These plans are not runnable Compose files, trust decisions or authorization.
 
 ### Post-C11 continuation source (not a new qualified candidate)
 
+The installer now also implements native **stopped** application
+container creation through `prepare_application_resources()` and the
+original `resource()` helper. It is dispatched in the same continuation
+driver only on the formal authority's operation-bound
+`READY_FOR_NATIVE_CREATE` observation after real Core import and
+readback. It is not a new CLI action or a license/signing mechanism.
+The generic helper still refuses arbitrary extended create commands,
+Core DB creation/import, and unknown resources. No real Core executor
+has become available.
+
+The private configuration input layout is a new implementation
+contract, not an assertion that an existing provider supplies it:
+`<new-runtime>/application-config/` contains the actual TLS
+CA/leaf/key, the full approved Staff nginx configuration, V1
+policy/signature/public key, Core JWT key, HEP truststore, V2 public key,
+initial empty V2 policy directory, initially empty separate backend
+state directories, and private core/hep/motion env files. The actual
+formal provider must validate provenance, legitimate signatures,
+identity and the full runtime configuration, then supply an
+operation/request-bound `rehab.r41.application-config/1` observation
+with deployment and exact immutable file pins. This code never
+generates those credentials, signatures, configuration receipts or
+admission observations. The fixed V2 mount paths and conservative
+environment allowlists require validation with the actual provider and
+the same final installed candidate; they are not live-qualified.
+
+The installer checks the material inventory, private file scopes,
+fixed gate/AI/routing/bridge environment conditions, storage receipts
+and exact target before creating. It publishes the complete intended
+application resource set before any create, compiles only native
+`docker create` arguments, verifies actual IDs, mounts, native
+entrypoints and environment, and reconciles a lost create response
+without restarting or re-creating an existing container. Staff uses
+the internal server alias confirmed by the C11 image's pinned nginx
+configuration. Core/HEP/Motion use Staff's exact namespace and
+the pre-created volume slots. No host port or entrypoint override.
+On a failed or uncertain creation, the operation retains its intents
+and verified receipts for reconciliation. The generic cleanup remains
+blocked until the formal authority reconciles any extended resources;
+no automatic destructive rollback is introduced. A completed creation
+returns PREPARED_STOPPED, not DONE or authorization to start. Prior to
+native startup the fixed creation configuration and actual container
+environment are checked again; the existing independent startup
+authorization remains required.
+
+Targeted stopped-resource testing additionally invokes the actual
+Staff create-command compiler, with the source-pinned C11 nginx
+configuration and an empty TLS directory in a disposable TEST-only
+namespace. It verifies the real created container's environment and
+the original journal recovery, without calling the formal creation
+admission, starting any process, fabricating signatures, or using
+an actual installation target. The other stopped fixtures retain their
+prior metadata-only scope. This does not establish that the complete
+real private configuration or all four production create operations
+are qualified.
+
 The original installer now admits read-only topology observations of
 declared extended resources in its existing locked operation journal.
 `check_host`, `check_resources` and the native container verifier
@@ -40,9 +96,10 @@ namespace, private bind sources and declared mount destinations/modes.
 Unknown names and resources carrying the operation label are refused.
 After a lost create response, only the exact matching observed container
 identity is recorded; no database import or stage completion is inferred.
-The generic `resource()` creation helper still explicitly refuses
-extended containers, and cleanup refuses a continuation/extended-resource
-journal pending formal reconciliation.
+The generic `resource()` helper refuses caller-supplied extended
+create commands; only the internal fixed application creation path
+described above can create the declared app containers. Cleanup refuses
+a continuation/extended-resource journal pending formal reconciliation.
 
 `continue_install()` now binds the existing native Core readback and
 application lifecycle methods in the existing stage driver. Native Core
@@ -68,11 +125,12 @@ accepted by the installation CLI. All test resources are removed by
 their exact identities. It qualifies the ownership and lost-receipt
 paths, not actual import or application startup.
 
-The application stage now has a native lifecycle implementation
+The application stage also has a native lifecycle implementation
 `desktop/scripts/r41_application_runtime.py` and the installer method
 `start_prepared_applications(authority, request)`. It consumes an
-already provisioned, approved review deployment; it does not create
-containers, configuration, credentials, listeners, or signed material.
+already provisioned, approved review deployment; the separate native
+creation step above creates stopped containers, not credentials,
+listeners, or signed material.
 It checks real image identity and native entrypoints, exact container
 receipts, review-only network, shared Staff namespace, no published
 ports or added privileges, volume slots and private bind paths. It
