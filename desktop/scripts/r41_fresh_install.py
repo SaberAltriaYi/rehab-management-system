@@ -24,6 +24,7 @@ from r41_stage_kit import check, member, sha256, local_docker, verify_kit
 from r41_fresh_install_inputs import NEW, HEP_NAMES, target_plan
 import r41_fresh_hep_db as hep
 import r41_core_bootstrap_intake as core_intake
+import r41_fresh_continuation as continuation
 
 LABEL = "com.saber.rehab.fresh-install"
 MIN_FREE = 8 * 1024**3
@@ -32,6 +33,7 @@ PARENT_PIN = "fa6d7659d54470710f50c448f35df1b67da970afa2812e5707337269e7f14ec0"
 C8_PIN = "556e51fd9ff37304b18d21a31fd52410894777a403db7eb4394c10094d96ddf5"
 C9_PIN = "613328831d78f5670aa445431dd7a2ebbad30b14fb038c2539bd5c18de1bccbc"
 C10_PIN = "76800568c15f295902ac46cbfbfd2a2ea57444af4a279357295c5a28e082b207"
+C11_PIN = "5b2fca100071cb9f8438eb800639343f76922d1adf9f889d83849d3fada6360d"
 STAGE_PIN = "19979ecb3924ce81966aa0cbe264dfe6157ab32aabcf4d61a76c5efeb3dbba9f"
 
 
@@ -73,14 +75,14 @@ def load_inputs(kit, stage, mode, candidate_pin):
           "INSTALL_PARENT_PIN_MISMATCH")
     m = json.loads(member(stage, "release-manifest.json").read_text())
     candidate, _ = verify_kit(kit, candidate_pin)
-    check(candidate["candidateId"] == "R4.1-20261203-C11" and
-          candidate["parentCandidate"] == {"id": "R4.1-20261203-C10", "manifestSha256": C10_PIN}
+    check(candidate["candidateId"] == "R4.1-20261203-C12" and
+          candidate["parentCandidate"] == {"id": "R4.1-20261203-C11", "manifestSha256": C11_PIN}
           and candidate["releaseReady"] is False
           and candidate["installKit"]["freshInstallerPhase"] == "HEP_DB_ONLY",
           "INSTALL_CANDIDATE_SCOPE")
     # The executed installer and its two dependencies are the exact bytes
     # carried in the verified candidate, not an unrelated source checkout.
-    for n in ("r41_fresh_install.py", "r41_fresh_install_inputs.py", "r41_stage_kit.py", "r41_fresh_hep_db.py", "r41_core_bootstrap_intake.py"):
+    for n in ("r41_fresh_install.py", "r41_fresh_install_inputs.py", "r41_stage_kit.py", "r41_fresh_hep_db.py", "r41_core_bootstrap_intake.py", "r41_fresh_continuation.py"):
         check(sha256(Path(__file__).resolve().parent / n) ==
               sha256(member(kit, "installer/" + n)), "INSTALL_EXECUTED_CODE_MISMATCH")
     check(sha256(member(kit, "image-map.json")) == data["stagedFiles"]["image-map.json"]
@@ -257,6 +259,8 @@ class Installer:
             check(old["candidateId"] == "R4.1-20261203-C9", "INSTALL_CLOSED_CANDIDATE")
         elif old.get("manifestSha256") == C10_PIN:
             check(old["candidateId"] == "R4.1-20261203-C10", "INSTALL_CLOSED_CANDIDATE")
+        elif old.get("manifestSha256") == C11_PIN:
+            check(old["candidateId"] == "R4.1-20261203-C11", "INSTALL_CLOSED_CANDIDATE")
         else:
             check(old.get("manifestSha256") == self.candidate_pin and
                   old.get("candidateId") == self.plan["candidateId"],
@@ -343,6 +347,8 @@ class Installer:
         self.save()
 
     def prepare(self):
+        check(not self.state.get("continuation",{}).get("steps"),
+              "INSTALL_CONTINUATION_IN_PROGRESS_USE_CONTINUE_INSTALL")
         check(self.state["phase"] in ("PREPARING", "BLOCKED_DATABASE_INPUT",
               "HEP_DATABASE_INITIALIZING", "WAITING_CORE_BOOTSTRAP"),
               "INSTALL_OPERATION_CLOSED")
@@ -413,9 +419,27 @@ class Installer:
         self.save()
         return 3
 
+    def continue_install(self):
+        """Production stage dispatch stays unbound until approved adapters
+        are implemented. Never execute arbitrary commands from a receipt."""
+        def revalidate():
+            d=self.state["coreDeliveryReceipt"]
+            inbox=Path.home()/"my-project/rehab-runtime/rehab-r41-core-delivery"
+            path=inbox/d["maintainerReceiptSha256"]
+            check(d["deliveryPath"]==str(path),"CONTINUATION_STAGED_PATH_MISMATCH")
+            core_intake.private_directory(inbox)
+            core_intake.private_directory(path)
+            observed=core_intake.receive(self.kit,path,d["bootstrap"]["sha256"],
+                        d["maintainerReceiptSha256"],self.plan,self.state["operationId"])
+            check(observed==d,"CONTINUATION_STAGED_RECEIPT_MISMATCH")
+        return continuation.advance(self.state,self.save,
+                    continuation.UnboundAuthority(),revalidate)
+
     def cleanup(self):
         # Only this review operation's resources; never force-remove volumes
         # or any project outside the immutable target.
+        check(not self.state.get("continuation",{}).get("steps"),
+              "INSTALL_CONTINUATION_REQUIRES_AUTHORITY_RECONCILIATION")
         self.check_resources()
         config = self.root / "redis.conf"
         if config.exists() or config.is_symlink():
@@ -476,7 +500,7 @@ class Installer:
 def main():
     os.umask(0o077)
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action", choices=["prepare", "status", "cleanup", "stage-core", "receive-core"])
+    p.add_argument("action", choices=["prepare", "status", "cleanup", "stage-core", "receive-core", "continue-install"])
     p.add_argument("--kit", type=Path, required=True)
     p.add_argument("--manifest-sha256", required=True)
     p.add_argument("--mode", choices=NEW, required=True)
@@ -510,6 +534,12 @@ def main():
             rc = i.prepare()
         elif a.action == "cleanup":
             i.cleanup()
+        elif a.action == "continue-install":
+            result=i.continue_install()
+            print(json.dumps({"operationId":i.state["operationId"],
+                  "candidateId":i.plan["candidateId"],"continuation":result,
+                  "installationVerified":False,"releaseReady":False},indent=2))
+            return 3
         elif a.action == "receive-core":
             check(i.state["phase"]=="WAITING_CORE_BOOTSTRAP" and i.state.get("hepDatabaseReceipt"),
                   "CORE_RECEIVE_REQUIRES_HEP_READY")

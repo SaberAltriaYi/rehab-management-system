@@ -1,0 +1,196 @@
+"""Exercise only orchestration of inert stage statuses. No SQL or services."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+from r41_fresh_continuation import advance, digest, UnboundAuthority
+from r41_fresh_install import Installer, atomic, encode
+
+
+def initial():
+    p={"candidateId":"TEST_ONLY","manifestSha256":"a"*64,
+       "project":"test-only","runtime":"/test-only",
+       "volumeSlots":[{"name":"test-only_core-db"}],
+       "network":{"name":"test-only_default"}}
+    return {"phase":"WAITING_CORE_BOOTSTRAP","operationId":"0"*32,"plan":p,
+            "coreDeliveryReceipt":{
+                **{k:p[k] for k in ("candidateId","manifestSha256","project","runtime")},
+                "operationId":"0"*32,
+                "status":"RECEIVED_PENDING_AUTHORITY_AND_ACTUAL_IMPORT",
+                "actualImportVerified":False,"genesisAuthorized":False,
+                "deliveryPath":"/test-only/inert-input",
+                "maintainerReceiptSha256":"b"*64,"bootstrap":{"sha256":"c"*64}},
+            "hepDatabaseReceipt":{"database":"rehab_hep"},
+            "redisHealth":"AUTHENTICATED_PONG",
+            "receipts":{n:{"testOnly":n} for n in
+                ("test-only_core-db","test-only_default","test-only-redis-1","test-only-hep-db-1")}}
+
+
+class InertAuthority:
+    """In-memory event recorder. Does not produce a real installation receipt."""
+    def __init__(self):
+        self.status={}
+        self.calls=[]
+        self.requests={}
+        self.raise_on_begin=False
+
+    def observe(self,stage,request):
+        self.requests[stage]=digest(request)
+        return {"status":self.status.get(stage,"NOT_STARTED"),
+                "requestId":self.requests[stage],"receiptSha256":digest(["inert",stage])}
+
+    def begin(self,stage,request):
+        self.calls.append((stage,digest(request)))
+        if self.raise_on_begin:
+            raise RuntimeError("inert failure")
+
+
+class ContinuationTest(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path=Path(self.temp.name)/"journal.json"
+        self.state=initial()
+        self.authority=InertAuthority()
+        self.revalidate=Mock()
+        self.save()
+
+    def save(self):
+        atomic(self.path,encode(self.state))
+
+    def run_stage(self):
+        return advance(self.state,self.save,self.authority,self.revalidate)
+
+    def reload(self):
+        self.state=json.loads(self.path.read_text())
+
+    def complete(self,stage):
+        self.assertEqual(self.run_stage()["stage"],stage)
+        self.authority.status[stage]="DONE"
+
+    def test_missing_delivery_no_authority_call(self):
+        self.state.pop("coreDeliveryReceipt")
+        self.assertEqual(self.run_stage()["reason"],"AUTHORIZED_FULL_CORE_BOOTSTRAP_REQUIRED")
+        self.assertEqual(self.authority.requests,{})
+        self.revalidate.assert_not_called()
+
+    def test_production_adapter_unbound(self):
+        self.authority=UnboundAuthority()
+        self.assertEqual(self.run_stage()["reason"],"CORE_APPROVED_IMPORT_EXECUTOR_REQUIRED")
+        self.assertEqual(self.state["continuation"]["steps"],{})
+
+    def test_failed_import_no_app_start(self):
+        self.authority.raise_on_begin=True
+        self.assertEqual(self.run_stage()["status"],"UNKNOWN")
+        self.reload()
+        self.authority.status["core_import"]="FAILED"
+        self.assertEqual(self.run_stage()["status"],"FAILED")
+        self.assertEqual([s for s,_ in self.authority.calls],["core_import"])
+        self.assertNotIn("applications",self.authority.requests)
+
+    def test_lost_return_and_restart_no_repeat(self):
+        self.authority.raise_on_begin=True
+        self.assertEqual(self.run_stage()["status"],"UNKNOWN")
+        self.reload()
+        self.authority.raise_on_begin=False
+        self.assertEqual(self.run_stage()["reason"],"CONTINUATION_RETRY_NOT_AUTHORIZED")
+        self.authority.status["core_import"]="DONE"
+        self.assertEqual(self.run_stage()["stage"],"core_readback")
+        self.reload()
+        self.authority.status["core_readback"]="DONE"
+        self.assertEqual(self.run_stage()["stage"],"applications")
+        self.assertEqual([s for s,_ in self.authority.calls],
+                         ["core_import","core_readback","applications"])
+
+    def test_only_authoritative_retry_same_key(self):
+        self.complete("core_import")
+        self.authority.status["core_import"]="RETRYABLE"
+        self.reload()
+        self.assertEqual(self.run_stage()["status"],"AWAITING_READBACK")
+        self.assertEqual(len(self.authority.calls),2)
+        self.assertEqual(self.authority.calls[0],self.authority.calls[1])
+
+    def test_readback_failure_prevents_apps(self):
+        self.complete("core_import")
+        self.complete("core_readback")
+        self.authority.status["core_readback"]="FAILED"
+        self.assertEqual(self.run_stage()["stage"],"core_readback")
+        self.assertNotIn("applications",self.authority.requests)
+
+    def test_owner_and_v2_not_automatically_initialized(self):
+        for stage in ("core_import","core_readback","applications"):
+            self.complete(stage)
+        for stage in ("owner","v2"):
+            self.authority.status[stage]="NEEDS_LOCAL_AUTH"
+            self.assertEqual(self.run_stage()["status"],"WAITING_LOCAL_AUTH")
+            self.reload()
+            self.assertEqual(self.run_stage()["stage"],stage)
+            self.authority.status[stage]="DONE"
+        self.assertEqual(self.run_stage()["stage"],"independent_business_review")
+        self.reload()
+        self.assertEqual(self.run_stage()["stage"],"independent_business_review")
+        self.assertEqual([s for s,_ in self.authority.calls],
+                         ["core_import","core_readback","applications"])
+
+    def test_no_owner_prompt_without_ready_local_entry(self):
+        for stage in ("core_import","core_readback","applications"):
+            self.complete(stage)
+        result=self.run_stage()
+        self.assertEqual(result["stage"],"owner")
+        self.assertEqual(result["status"],"BLOCKED")
+        self.assertNotIn("owner",self.state["continuation"]["steps"])
+
+    def test_completed_stage_disappears(self):
+        self.complete("core_import")
+        self.complete("core_readback")
+        self.authority.status["core_import"]="NOT_STARTED"
+        self.assertEqual(self.run_stage()["reason"],"CONTINUATION_COMPLETED_STATE_NOT_CONFIRMED")
+
+    def test_target_binding_drift(self):
+        self.complete("core_import")
+        self.state["receipts"]["test-only_core-db"]={"testOnly":"different"}
+        with self.assertRaisesRegex(ValueError,"CONTINUATION_BINDING_CHANGED"):
+            self.run_stage()
+
+    def test_revalidation_failure_no_authority(self):
+        self.revalidate.side_effect=ValueError("inert drift")
+        with self.assertRaisesRegex(ValueError,"inert drift"):
+            self.run_stage()
+        self.assertEqual(self.authority.requests,{})
+
+    def test_unexpected_completion_not_adopted(self):
+        self.authority.status["core_import"]="DONE"
+        with self.assertRaisesRegex(ValueError,"CONTINUATION_UNEXPECTED_COMPLETION"):
+            self.run_stage()
+
+    def test_persist_intent_before_call(self):
+        def fail_save():
+            if self.state.get("continuation",{}).get("steps"):
+                raise OSError("inert disk failure")
+            self.save()
+        with self.assertRaises(OSError):
+            advance(self.state,fail_save,self.authority,self.revalidate)
+        self.assertEqual(self.authority.calls,[])
+
+    def test_installer_entry_missing_delivery(self):
+        i=Installer.__new__(Installer)
+        i.state=initial()
+        i.state.pop("coreDeliveryReceipt")
+        i.save=Mock()
+        self.assertEqual(i.continue_install()["reason"],"AUTHORIZED_FULL_CORE_BOOTSTRAP_REQUIRED")
+        i.save.assert_not_called()
+
+    def test_preparation_and_cleanup_refuse_unreconciled_intent(self):
+        i=Installer.__new__(Installer)
+        i.state=initial()
+        i.state["continuation"]={"steps":{"core_import":{"status":"INTENT"}}}
+        with self.assertRaisesRegex(ValueError,"INSTALL_CONTINUATION_IN_PROGRESS"):
+            i.prepare()
+        with self.assertRaisesRegex(ValueError,"INSTALL_CONTINUATION_REQUIRES_AUTHORITY_RECONCILIATION"):
+            i.cleanup()
+
+
+if __name__=="__main__":
+    unittest.main()

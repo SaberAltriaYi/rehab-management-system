@@ -28,6 +28,51 @@ These plans are not runnable Compose files, trust decisions or authorization.
 
 ## Missing input and accountable maintenance role
 
+### Post-C11 continuation source (not a new qualified candidate)
+
+The continuation source integrates a new `continue-install` action with
+the existing private review journal. C11's built kit remains immutable.
+The successor builder is reserved for new payload bytes; no successor
+kit is necessary merely to record unbound adapter work.
+
+The sequence is Core import, authenticated Core readback, application
+startup, native local Owner enrollment, then V2 genesis. Each stage
+receives the operation and candidate binding, fixed delivery and
+preparation receipt digests, the prior stage receipt, and a deterministic
+request identity. The Core import request additionally carries the
+verified private delivery path and independent pins for `rehab_core`.
+Intent is persisted before dispatch; an exception leaves an unknown
+outcome. Every continuation must consult the authority before retrying;
+lost responses do not trigger a new import. A subsequent stage is
+admitted only after an independently observed completion of the preceding
+stage. Owner/V2 are not automatically dispatched; only an actual
+authority observation of a ready local enrollment entry can request
+local authentication. A missing or changed completed receipt fails
+closed. Preparation and generic HEP-only cleanup refuse outstanding
+continuation intents.
+
+**Production adapter status:** `UnboundAuthority` does not execute
+anything. This is a tested orchestration implementation, not completed
+integration to authorized executors. No command, plugin path, receipt
+boolean, or external JSON can substitute for authority. Inert test
+doubles only exercise sequencing and durable recovery, not database,
+service or identity behavior.
+
+| Step | Existing interface and missing requirement |
+| --- | --- |
+| Core import | C11 receive-core contract verifies bytes, not import authority. Desktop installers' bootstrap step includes the prior refused migration; no approved fresh import adapter exists. Need an allowed artifact and scoped executor with genuine outcome/readback. |
+| Core readback | Need authenticated read-only access to the new exact Core DB/volume and evidence of 50 migrations, 19 baseline entries, necessary schema/constraints, disabled default administrator and zero patient data. No live Core review database exists. |
+| Applications | The existing Rust launcher `Service::start_inner` uses its own runtime and calls `upgrade_database`. It is not the authorized R4.1 fixed-target multi-service startup entry. Need a scoped launcher that consumes actual validated DB receipts and verifies all four component identities without reinitializing. |
+| Owner | `desktop/license-control/cli.mjs bootstrap` is native local interactive enrollment; `serve` and `/owner/console` are the subsequent login entry. Need a verified new deployment, private identity/configuration and local enrollment readback. No credential capture or automatic bootstrap. |
+| V2 | `desktop/license-control/maintenance-v2-control.mjs initialize --config` explicitly refuses with V2_GENESIS_REQUIRES_VERIFIED_INSTALLATION_PLAN. The console does not provide a replacement genesis authority. Need the authorized installer-bound plan and native strong-auth path. Guard unchanged. |
+
+The above are missing supported integration interfaces and evidence, not
+a request for broader Docker permissions or generic administrative
+access. Neither additional privileges nor an arbitrary command adapter
+would resolve the existing safety refusal. First complete independent
+registration/approval/login review; only then qualify daily takeover and
+request actual institution-leader authentication.
+
 ### C11 durable Core intake (current partial candidate)
 
 C11 adds an installation-independent `stage-core` action. It validates
