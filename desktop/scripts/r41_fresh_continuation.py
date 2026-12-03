@@ -71,7 +71,8 @@ class UnboundAuthority:
         raise ValueError(dict(STAGES)[stage])
 
 
-def advance(state, save, authority, revalidate_delivery):
+def advance(state, save, authority, revalidate_delivery, *,
+            native_readback=None, native_start=None):
     """Advance only from independently observed, operation-bound outcomes.
 
     The injected authority interface is an internal implementation seam,
@@ -110,6 +111,36 @@ def advance(state, save, authority, revalidate_delivery):
         entry=steps.get(stage)
         if entry is not None:
             check(entry["requestId"]==request_id,"CONTINUATION_REQUEST_CHANGED")
+        # The installer already owns a native read-only Core qualification
+        # method. Once the real import authority has independently observed
+        # DONE, use that method instead of demanding a second importer.
+        # Never repeat the startup-empty checks after apps may have written.
+        if stage=="core_readback" and native_readback is not None and "applications" not in steps:
+            check(steps["core_import"]["status"]=="DONE",
+                  "CONTINUATION_CORE_IMPORT_REQUIRED")
+            if entry is None:
+                entry={"requestId":request_id,"status":"INTENT"}
+                steps[stage]=entry
+                save()
+            try:
+                evidence=native_readback()
+                check(evidence["operationId"]==key["operationId"] and
+                      evidence["manifestSha256"]==key["manifestSha256"] and
+                      evidence["database"]=="rehab_core" and
+                      evidence["migrationRows"]==50 and evidence["baselineRows"]==19 and
+                      evidence["installationVerified"] is False and
+                      evidence["genesisAuthorized"] is False,
+                      "CONTINUATION_NATIVE_READBACK_SCOPE")
+                receipt=digest(evidence)
+                check(entry.get("receiptSha256",receipt)==receipt,
+                      "CONTINUATION_RECEIPT_CHANGED")
+            except Exception:
+                return {"stage":stage,"status":"BLOCKED",
+                        "reason":"CONTINUATION_NATIVE_DATABASE_READBACK_FAILED"}
+            entry.update(status="DONE",receiptSha256=receipt,readback=evidence)
+            save()
+            previous=receipt
+            continue
         observation=authority.observe(stage,request)
         status=observation.get("status")
         if status=="UNAVAILABLE":
@@ -138,6 +169,24 @@ def advance(state, save, authority, revalidate_delivery):
                 steps[stage]={"requestId":request_id,"status":"LOCAL_INTENT"}
                 save()
             return {"stage":stage,"status":"WAITING_LOCAL_AUTH","reason":blocked}
+        if status=="READY_FOR_NATIVE_START":
+            # Only the formal authority may report that it has provisioned
+            # and admitted the exact application containers. This is not
+            # an authorization derived from a local journal or delivery.
+            check(stage=="applications" and native_start is not None,
+                  "CONTINUATION_NATIVE_START_UNAVAILABLE")
+            if entry is None:
+                steps[stage]={"requestId":request_id,"status":"INTENT"}
+                save()
+            try:
+                result=native_start(authority,request)
+            except Exception:
+                steps[stage]["status"]="OUTCOME_UNKNOWN"
+                save()
+                return {"stage":stage,"status":"UNKNOWN","reason":"CONTINUATION_NATIVE_START_RESULT_UNKNOWN"}
+            return {"stage":stage,"status":"AWAITING_READBACK",
+                    "reason":"CONTINUATION_AUTHORITY_READBACK_REQUIRED",
+                    "nativeLifecycleStatus":result["status"]}
         if status in ("IN_PROGRESS","UNKNOWN","FAILED"):
             return {"stage":stage,"status":status,
                     "reason":"CONTINUATION_RECONCILE_WITH_AUTHORITY"}

@@ -30,6 +30,44 @@ These plans are not runnable Compose files, trust decisions or authorization.
 
 ### Post-C11 continuation source (not a new qualified candidate)
 
+The original installer now admits read-only topology observations of
+declared extended resources in its existing locked operation journal.
+`check_host`, `check_resources` and the native container verifier
+check fixed service names, operation/manifest labels, actual resource
+IDs and creation receipts, exact images and native entrypoints, volume
+consumers, direct internal-network membership or the exact Staff
+namespace, private bind sources and declared mount destinations/modes.
+Unknown names and resources carrying the operation label are refused.
+After a lost create response, only the exact matching observed container
+identity is recorded; no database import or stage completion is inferred.
+The generic `resource()` creation helper still explicitly refuses
+extended containers, and cleanup refuses a continuation/extended-resource
+journal pending formal reconciliation.
+
+`continue_install()` now binds the existing native Core readback and
+application lifecycle methods in the existing stage driver. Native Core
+readback runs only after an independently observed completed import.
+Once application intent exists, the formal authority must reconcile the
+pre-application readback with current identity instead of rerunning the
+empty-database predicate. Native application start is dispatched only
+after the formal authority reports READY_FOR_NATIVE_START and the
+existing lifecycle's own authorization and topology checks succeed.
+No production provider for import, resource provisioning, signed
+startup material or identity has been introduced; the unbound authority
+still blocks the actual production CLI. These are conditional source
+connections, not a live installed application.
+
+The focused live test `test_r41_resource_ownership_live.py --c11-kit
+<immutable C11 kit>` uses the original installer open/lock/resource/
+check_resources/continue_install methods with a separate TEST-only
+namespace and real native Docker metadata. It creates only stopped
+Staff, MySQL and Core fixtures, disposable volumes and an internal
+network, with no SQL, bootstrap file, app start, signature, credential
+or authority grant. The test-only input selector is not shipped or
+accepted by the installation CLI. All test resources are removed by
+their exact identities. It qualifies the ownership and lost-receipt
+paths, not actual import or application startup.
+
 The application stage now has a native lifecycle implementation
 `desktop/scripts/r41_application_runtime.py` and the installer method
 `start_prepared_applications(authority, request)`. It consumes an

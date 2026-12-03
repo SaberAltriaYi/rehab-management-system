@@ -179,8 +179,44 @@ class ContinuationTest(unittest.TestCase):
         i.state=initial()
         i.state.pop("coreDeliveryReceipt")
         i.save=Mock()
+        i.check_resources=Mock()
         self.assertEqual(i.continue_install()["reason"],"AUTHORIZED_FULL_CORE_BOOTSTRAP_REQUIRED")
+        i.check_resources.assert_called_once()
         i.save.assert_not_called()
+
+    def test_native_readback_requires_observed_import(self):
+        native=Mock()
+        self.authority=UnboundAuthority()
+        r=advance(self.state,self.save,self.authority,self.revalidate,native_readback=native)
+        self.assertEqual(r["reason"],"CORE_APPROVED_IMPORT_EXECUTOR_REQUIRED")
+        native.assert_not_called()
+
+    def test_native_stage_dispatch_inert(self):
+        # Pure callback routing test. No real SQL, resource, or authority.
+        self.complete("core_import")
+        evidence={"operationId":self.state["operationId"],
+                  "manifestSha256":self.state["plan"]["manifestSha256"],
+                  "database":"rehab_core","migrationRows":50,"baselineRows":19,
+                  "installationVerified":False,"genesisAuthorized":False}
+        native=Mock(return_value=evidence)
+        start=Mock(return_value={"status":"AWAITING_READBACK"})
+        self.authority.status["applications"]="READY_FOR_NATIVE_START"
+        result=advance(self.state,self.save,self.authority,self.revalidate,
+                       native_readback=native,native_start=start)
+        self.assertEqual(result["stage"],"applications")
+        self.assertEqual(result["nativeLifecycleStatus"],"AWAITING_READBACK")
+        self.assertEqual(self.state["continuation"]["steps"]["core_readback"]["receiptSha256"],digest(evidence))
+        native.assert_called_once()
+        start.assert_called_once()
+        # After application intent, rely on the actual authority's
+        # reconciliation; do not re-run the empty-database predicate.
+        self.authority.status["core_readback"]="UNAVAILABLE"
+        self.reload()
+        result=advance(self.state,self.save,self.authority,self.revalidate,
+                       native_readback=native,native_start=start)
+        self.assertEqual(result["stage"],"core_readback")
+        native.assert_called_once()
+        start.assert_called_once()
 
     def test_preparation_and_cleanup_refuse_unreconciled_intent(self):
         i=Installer.__new__(Installer)

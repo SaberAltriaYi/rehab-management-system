@@ -29,6 +29,7 @@ import r41_core_readback as core_readback
 import r41_application_runtime as application_runtime
 
 LABEL = "com.saber.rehab.fresh-install"
+EXTENDED_SERVICES = ("core-db", "staff", "core", "hep", "motion")
 MIN_FREE = 8 * 1024**3
 SCHEMA = "rehab.r41.install-journal/1"
 PARENT_PIN = "fa6d7659d54470710f50c448f35df1b67da970afa2812e5707337269e7f14ec0"
@@ -134,13 +135,141 @@ class Installer:
     def inspect(self, kind, name, fmt):
         return self.docker(kind, "inspect", "--format", fmt, name)
 
+    def service_containers(self):
+        return {self.project+"-"+s+"-1":s for s in self.plan["images"]}
+
+    def extended_declarations(self):
+        """Read-only topology declarations from the existing locked journal.
+
+        A declaration is a description of resources, never an import,
+        startup, signing or identity authorization. Only the future
+        authorized provisioner may publish it before creating a resource.
+        No external manifest or command-line switch can admit resources.
+        """
+        if self.state is None:
+            return {}
+        declarations=self.state.get("extendedResources",{})
+        check(isinstance(declarations,dict),"INSTALL_EXTENDED_DECLARATIONS_INVALID")
+        services=self.service_containers()
+        check(set(declarations)<= {n for n,s in services.items() if s in EXTENDED_SERVICES},
+              "INSTALL_EXTENDED_UNKNOWN_SERVICE")
+        for name,d in declarations.items():
+            s=services[name]
+            check(isinstance(d,dict) and set(d)=={"operationId","manifestSha256","service","image","binds"}
+                  and d["operationId"]==self.state["operationId"]
+                  and d["manifestSha256"]==self.candidate_pin
+                  and d["service"]==s and d["image"]==self.plan["images"][s],
+                  "INSTALL_EXTENDED_DECLARATION_BINDING")
+            step="core_import" if s=="core-db" else "applications"
+            intent=self.state.get("continuation",{}).get("steps",{}).get(step,{})
+            check(intent.get("status") in ("INTENT","OUTCOME_UNKNOWN","DONE")
+                  and re.fullmatch("[a-f0-9]{64}",intent.get("requestId","")),
+                  "INSTALL_EXTENDED_STAGE_INTENT_REQUIRED")
+            check(self.state["intents"].get(name)=="container",
+                  "INSTALL_EXTENDED_RESOURCE_INTENT_REQUIRED")
+            check(isinstance(d["binds"],list),"INSTALL_EXTENDED_BIND_SET")
+            destinations={v["destination"] for v in self.plan["volumeSlots"] if v["service"]==s}
+            for b in d["binds"]:
+                check(isinstance(b,dict) and set(b)=={"source","destination","readOnly"}
+                      and isinstance(b["source"],str) and isinstance(b["destination"],str)
+                      and type(b["readOnly"]) is bool,"INSTALL_EXTENDED_BIND_INVALID")
+                src=Path(b["source"]); dst=Path(b["destination"])
+                check(src.is_absolute() and src.resolve()==src and src.is_relative_to(self.root)
+                      and src!=self.root and (src.is_file() or src.is_dir())
+                      and dst.is_absolute() and str(dst)==b["destination"] and ".." not in dst.parts
+                      and dst!=Path("/") and b["destination"] not in destinations,
+                      "INSTALL_EXTENDED_BIND_SCOPE")
+                # Topology admission cannot be used to mount the host's
+                # Docker socket, devices, process filesystem or runtime root.
+                check(not any(dst==Path(p) or dst.is_relative_to(Path(p))
+                              for p in ("/proc","/sys","/dev","/var/run","/run/docker.sock")),
+                      "INSTALL_EXTENDED_BIND_DESTINATION")
+                check(not any(dst==Path(p) or dst.is_relative_to(Path(p))
+                              or Path(p).is_relative_to(dst)
+                              for p in ("/bin","/sbin","/usr","/lib","/lib64",
+                                        "/docker-entrypoint.sh","/docker-entrypoint.d",
+                                        "/app/app.jar","/app/hep.jar","/r41/app")),
+                      "INSTALL_EXTENDED_EXECUTABLE_SHADOW")
+                check(not any(dst.is_relative_to(Path(p)) or Path(p).is_relative_to(dst)
+                              for p in destinations),"INSTALL_EXTENDED_OVERLAPPING_MOUNTS")
+                destinations.add(b["destination"])
+        return declarations
+
+    def verify_extended_container(self, name, declaration, existing):
+        """Inspect exact declared topology; never starts or creates anything."""
+        service=declaration["service"]
+        ident=self.inspect("container",name,"{{.Id}}")
+        def field(fmt):
+            return self.inspect("container",ident,fmt)
+        check(re.fullmatch("[a-f0-9]{64}",ident) and field("{{.Name}}")=="/"+name
+              and field("{{.Image}}")==self.plan["images"][service],
+              "INSTALL_EXTENDED_IMAGE_OR_ID_DRIFT")
+        expected_network=self.network
+        if service in ("core","hep","motion"):
+            staff=self.project+"-staff-1"
+            check(staff in existing and staff in self.state["receipts"],
+                  "INSTALL_EXTENDED_STAFF_ANCHOR_REQUIRED")
+            staff_id=self.inspect("container",staff,"{{.Id}}")
+            check(staff_id==self.state["receipts"][staff]["id"],
+                  "INSTALL_EXTENDED_STAFF_ANCHOR_DRIFT")
+            expected_network="container:"+staff_id
+        check(field("{{.HostConfig.NetworkMode}}")==expected_network
+              and field("{{json .HostConfig.PortBindings}}") in ("{}","null")
+              and field("{{.HostConfig.PublishAllPorts}}")=="false"
+              and field("{{.HostConfig.Privileged}}")=="false"
+              and field("{{.HostConfig.RestartPolicy.Name}}")=="no",
+              "INSTALL_EXTENDED_TOPOLOGY_DRIFT")
+        attached=set(json.loads(field("{{json .NetworkSettings.Networks}}")) or {})
+        check(attached<={self.network} if service in ("core-db","staff") else not attached,
+              "INSTALL_EXTENDED_ADDITIONAL_NETWORK")
+        if service in ("core-db","staff") and field("{{.State.Running}}")=="true":
+            check(attached=={self.network},"INSTALL_EXTENDED_NETWORK_MISSING")
+        for f in ("PidMode","IpcMode","UTSMode"):
+            check(field("{{.HostConfig."+f+"}}")!="host","INSTALL_EXTENDED_HOST_NAMESPACE")
+        for f in ("CapAdd","Devices","DeviceRequests"):
+            check(field("{{json .HostConfig."+f+"}}") in ("[]","null"),
+                  "INSTALL_EXTENDED_ADDED_PRIVILEGE")
+        expected={v["destination"]:("volume",v["name"],True)
+                  for v in self.plan["volumeSlots"] if v["service"]==service}
+        expected.update({b["destination"]:("bind",b["source"],not b["readOnly"])
+                         for b in declaration["binds"]})
+        actual={}
+        for m in json.loads(field("{{json .Mounts}}")):
+            dst=m["Destination"]
+            check(dst not in actual,"INSTALL_EXTENDED_DUPLICATE_MOUNT")
+            if m["Type"]=="volume":
+                actual[dst]=("volume",m["Name"],m["RW"])
+            elif m["Type"]=="bind":
+                actual[dst]=("bind",m["Source"].removeprefix("/host_mnt"),m["RW"])
+            else:
+                raise ValueError("INSTALL_EXTENDED_MOUNT_TYPE")
+        check(actual==expected,"INSTALL_EXTENDED_MOUNT_DRIFT")
+        # Do not accept replacement native executables or a command
+        # override as a topology match. The DB's native command may be
+        # configured by the formal import executor; its entrypoint may not.
+        raw=self.docker("image","inspect","--platform",self.plan["platforms"][service],
+                        "--format","{{json .Config.Entrypoint}}",self.plan["images"][service])
+        check(json.loads(field("{{json .Config.Entrypoint}}"))==json.loads(raw),
+              "INSTALL_EXTENDED_ENTRYPOINT_DRIFT")
+        if service!="core-db":
+            raw=self.docker("image","inspect","--platform",self.plan["platforms"][service],
+                            "--format",'{{json (index .Config "Cmd")}}',self.plan["images"][service])
+            cmd=json.loads(raw)
+            check(json.loads(field("{{json .Config.Cmd}}")) in (cmd,[] if cmd is None else cmd),
+                  "INSTALL_EXTENDED_COMMAND_DRIFT")
+        # This also protects readback of partially created resources.
+        # Configuration and signed-material validation remain separate
+        # mandatory preconditions in the actual startup authority.
+        return ident
+
     def check_host(self):
         check(self.root.parent.resolve() == self.root.parent and self.root.parent.is_dir()
               and not self.protected.exists() and not self.protected.is_symlink(),
               "INSTALL_TARGET_PATH_OCCUPIED")
         check(shutil.disk_usage(self.root.parent).free >= MIN_FREE, "INSTALL_HOST_SPACE_LOW")
         for service, image in self.plan["images"].items():
-            actual = self.inspect("image", image, "{{.Id}} {{.Os}}/{{.Architecture}}")
+            actual = self.docker("image","inspect","--platform",self.plan["platforms"][service],
+                                 "--format","{{.Id}} {{.Os}}/{{.Architecture}}",image)
             check(actual == image + " " + self.plan["platforms"][service],
                   "INSTALL_IMAGE_IDENTITY_MISMATCH")
         # Review publishes no ports and does not register host services.
@@ -156,14 +285,32 @@ class Installer:
                 if mount["Type"] != "bind":
                     continue
                 src = mount["Source"].removeprefix("/host_mnt")
-                check(name in (self.redis,self.hep_db) or
-                      not (Path(src) == self.root or Path(src).is_relative_to(self.root)
-                           or self.root.is_relative_to(Path(src))),
-                      "INSTALL_TARGET_BIND_SHARED")
+                if Path(src)==self.root or Path(src).is_relative_to(self.root) or self.root.is_relative_to(Path(src)):
+                    # Before the journal lock, only fixed names are
+                    # potential members. Actual ownership/mount admission
+                    # is mandatory in check_resources after the lock.
+                    check(name in self.service_containers(),"INSTALL_TARGET_BIND_SHARED")
 
     def check_resources(self, new=False):
+        declarations={} if new else self.extended_declarations()
         expected = {"volume": self.volume_names, "network": [self.network],
-                    "container": [self.redis,self.hep_db]}
+                    "container": [self.redis,self.hep_db,*declarations]}
+        if not new:
+            for name,kind in self.state["intents"].items():
+                check(kind in expected and name in expected[kind],"INSTALL_UNKNOWN_RESOURCE_INTENT")
+            for name,r in self.state["receipts"].items():
+                check(self.state["intents"].get(name)==r.get("kind"),"INSTALL_UNKNOWN_RESOURCE_RECEIPT")
+                if self.state["phase"] not in ("CLEANUP_INTENT","CLEANED"):
+                    check(name in self.names(r["kind"]),"INSTALL_RESOURCE_DISAPPEARED")
+        containers=self.names("container")
+        recovered={}
+        # No unknown target-owned resource even with a foreign name.
+        if not new:
+            for kind,names in expected.items():
+                args=("ps","-a") if kind=="container" else (kind,"ls")
+                owned=self.docker(*args,"--filter","label="+LABEL+"="+self.state["operationId"],
+                                  "--format","{{.Names}}" if kind=="container" else "{{.Name}}")
+                check(set(owned.splitlines())<=set(names),"INSTALL_UNKNOWN_OPERATION_RESOURCE")
         for kind, names in expected.items():
             existing = self.names(kind)
             if kind == "container":
@@ -197,11 +344,14 @@ class Installer:
                                       key: self.inspect(kind, name, fmt)},
                           "INSTALL_RESOURCE_CHANGED")
                 if kind == "volume":
+                    check(self.inspect(kind,name,"{{.Driver}}")=="local"
+                          and self.inspect(kind,name,"{{json .Options}}") in ("{}","null"),
+                          "INSTALL_VOLUME_DRIVER")
                     users = set(self.docker("ps", "-aq", "--no-trunc",
                                             "--filter", "volume=" + name).splitlines())
-                    consumer = {self.project+"_redis":self.redis,
-                                self.project+"_hep-db":self.hep_db}.get(name)
-                    check(not users or (consumer and consumer in self.names("container") and
+                    slot=next(v for v in self.plan["volumeSlots"] if v["name"]==name)
+                    consumer=self.project+"-"+slot["service"]+"-1"
+                    check(not users or (consumer in expected["container"] and consumer in containers and
                           users == {self.inspect("container", consumer, "{{.Id}}")}),
                           "INSTALL_VOLUME_IN_USE")
                 if kind == "network":
@@ -209,12 +359,35 @@ class Installer:
                           "INSTALL_NETWORK_NOT_INTERNAL")
                     users = set(json.loads(self.inspect(kind, name, "{{json .Containers}}")) or {})
                     allowed = {self.inspect("container", c, "{{.Id}}")
-                               for c in (self.redis,self.hep_db) if c in self.names("container")}
+                               for c in expected["container"] if c in containers
+                               and self.service_containers()[c] in ("core-db","hep-db","redis","staff")}
                     check(users <= allowed,
                           "INSTALL_NETWORK_IN_USE")
                 if kind == "container":
                     if name == self.redis:self.check_redis_topology()
-                    else:hep.verify_topology(self)
+                    elif name == self.hep_db:hep.verify_topology(self)
+                    else:
+                        ident=self.verify_extended_container(name,declarations[name],containers)
+                        if not receipt:
+                            # A lost create response can be reconciled as
+                            # identity evidence only. No stage outcome is
+                            # advanced, and no new container is created.
+                            recovered[name]={"kind":"container","name":name,"id":ident}
+        # Repeat the host bind boundary under the journal lock. Fixed
+        # names alone are not sufficient membership.
+        for ident in self.docker("ps","-aq","--no-trunc").splitlines():
+            name=self.inspect("container",ident,"{{.Name}}").lstrip("/")
+            if name in expected["container"]:
+                continue
+            for mount in json.loads(self.inspect("container",ident,"{{json .Mounts}}")) or []:
+                if mount["Type"]=="bind":
+                    src=Path(mount["Source"].removeprefix("/host_mnt"))
+                    check(not (src==self.root or src.is_relative_to(self.root)
+                               or self.root.is_relative_to(src)),"INSTALL_TARGET_BIND_SHARED")
+        if recovered:
+            check(not new,"INSTALL_EXTENDED_RECOVERY_SCOPE")
+            self.state["receipts"].update(recovered)
+            self.save()
 
     def check_redis_topology(self):
         check(self.inspect("container", self.redis, "{{.Image}}") == self.plan["images"]["redis"]
@@ -322,6 +495,12 @@ class Installer:
                 "--label", LABEL + ".manifest=" + self.candidate_pin]
 
     def resource(self, kind, name, args):
+        allowed={"network":[self.network],"volume":self.volume_names,
+                 "container":[self.redis,self.hep_db]}
+        # Extended declarations are read-only admission evidence. Do not
+        # add an alternative Core/app creation route to this generic helper
+        # until the actual authorized provisioner has been bound.
+        check(kind in allowed and name in allowed[kind],"INSTALL_RESOURCE_CREATOR_UNBOUND")
         if name not in self.state["intents"]:
             check(name not in self.names(kind), "INSTALL_TARGET_OCCUPIED")
             self.state["intents"][name] = kind
@@ -428,14 +607,19 @@ class Installer:
     def start_prepared_applications(self, authority, request):
         """Internal native lifecycle; not an independent CLI authorization.
 
-        Requires the approved provisioner and authority, including an
-        expanded ownership validator for prepared application resources.
+        Requires the approved provisioner and authority. Recheck the
+        declared topology and current resource receipts on every call.
         """
+        self.check_resources()
         return application_runtime.start_next(self, authority, request)
 
     def continue_install(self):
-        """Production stage dispatch stays unbound until approved adapters
-        are implemented. Never execute arbitrary commands from a receipt."""
+        """Use native readback/lifecycle on independently admitted outcomes.
+
+        No production Core import, provisioner, or identity authority is
+        available yet. UnboundAuthority continues to reject those stages.
+        """
+        self.check_resources()
         def revalidate():
             d=self.state["coreDeliveryReceipt"]
             inbox=Path.home()/"my-project/rehab-runtime/rehab-r41-core-delivery"
@@ -447,13 +631,16 @@ class Installer:
                         d["maintainerReceiptSha256"],self.plan,self.state["operationId"])
             check(observed==d,"CONTINUATION_STAGED_RECEIPT_MISMATCH")
         return continuation.advance(self.state,self.save,
-                    continuation.UnboundAuthority(),revalidate)
+                    continuation.UnboundAuthority(),revalidate,
+                    native_readback=self.read_core_database,
+                    native_start=self.start_prepared_applications)
 
     def cleanup(self):
         # Only this review operation's resources; never force-remove volumes
         # or any project outside the immutable target.
         check(not self.state.get("continuation",{}).get("steps"),
               "INSTALL_CONTINUATION_REQUIRES_AUTHORITY_RECONCILIATION")
+        check(not self.state.get("extendedResources"),"INSTALL_EXTENDED_CLEANUP_REQUIRES_AUTHORITY")
         self.check_resources()
         config = self.root / "redis.conf"
         if config.exists() or config.is_symlink():
@@ -490,6 +677,10 @@ class Installer:
         self.save()
 
     def summary(self):
+        ext={n:{"id":self.state["receipts"][n]["id"],
+                "state":self.inspect("container",n,"{{.State.Status}}")}
+             for n in self.extended_declarations() if n in self.names("container")
+             and n in self.state["receipts"]}
         return {"project": self.project, "operationId": self.state["operationId"],
                 "candidateId": self.plan["candidateId"],
                 "manifestSha256": self.candidate_pin,
@@ -498,7 +689,8 @@ class Installer:
                     "volumes": sorted(set(self.volume_names) & self.names("volume")),
                     "network": self.network in self.names("network"),
                     "redis": self.redis in self.names("container"),
-                    "hepDb": self.hep_db in self.names("container")},
+                    "hepDb": self.hep_db in self.names("container"),
+                    "extendedContainers":ext},
                 "hepDatabaseReceipt": self.state.get("hepDatabaseReceipt"),
                 "coreDeliveryReceipt": self.state.get("coreDeliveryReceipt"),
                 "coreDatabaseReady": False,
