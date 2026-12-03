@@ -28,6 +28,48 @@ These plans are not runnable Compose files, trust decisions or authorization.
 
 ## Missing input and accountable maintenance role
 
+### C11 durable Core intake (current partial candidate)
+
+C11 adds an installation-independent `stage-core` action. It validates
+the exact candidate and separate bootstrap/receipt pins, checks the five
+required files using the existing receipt contract, and retains a private,
+byte-verified copy under
+`~/my-project/rehab-runtime/rehab-r41-core-delivery/<receipt-sha256>`.
+No review containers or volumes are created by this action. The copy is
+published atomically and checked again on reuse. The existing
+`receive-core` action binds the staged copy to a real review operation.
+This is not a publisher signature, an import permit, or a verified
+installation plan. No SQL is executed by either action.
+
+After legitimate delivery, use the package entry:
+
+```sh
+python3 -B "$KIT/installer/r41_fresh_install.py" stage-core \
+  --kit "$KIT" --manifest-sha256 "$INDEPENDENT_MANIFEST_SHA" --mode review \
+  --core-delivery "$DELIVERY" --core-bootstrap-sha256 "$BOOTSTRAP_SHA" \
+  --core-receipt-sha256 "$RECEIPT_SHA"
+```
+
+Exit 3 denotes materials staged but not authorized to import. Once an
+approved import path and real deployment are available, bind the staged
+directory with the existing `receive-core` action. The current candidate
+still has no approved Core import executor or verified V2 genesis plan.
+The native V2 guard remains unchanged. C10 HEP database evidence is
+retained for the unchanged HEP implementation and image, not claimed as a
+new C11 full installation.
+
+The accountable build source is this repository's `Desktop installers`
+workflow, ID 324256637, at Core e81e9ccaa9748c4b2c7874ba31acf8595df21c6e.
+Its bootstrap step is within prepare-runtime and follows L3 and reviewed
+306-case MVP release gates. No independently callable bootstrap-only job
+was found; no matching existing artifact was found. It would execute the
+previously refused 047 migration path. Do not dispatch this workflow or
+substitute a builder to evade the refusal. No independent maintainer was
+identified. CORE-FRESH-001-050 is a project build/safety-review gap;
+the original safety decision must be addressed through an applicable
+formal review, not repeated execution. The support contact is an inquiry
+route, not a confirmed approval mechanism.
+
 ### C10 HEP database qualification (current candidate)
 
 C10 replaces C8 for the independent installation phase, not for daily

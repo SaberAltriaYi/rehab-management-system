@@ -1,0 +1,34 @@
+{
+  "candidateId": "R4.1-20261203-C11",
+  "sourceRevision": "13e0eacf94ea9775891178d3692b5b61d2d6fbe2",
+  "parentCandidate": {
+    "id": "R4.1-20261203-C10",
+    "manifestSha256": "76800568c15f295902ac46cbfbfd2a2ea57444af4a279357295c5a28e082b207"
+  },
+  "parentSourceIntegrationSha256": "a3d39a34a7db955c5a19e2aa44b8db2d79602f9c3af314ac83de71f694aaf1ff",
+  "installerSources": {
+    "desktop/scripts/r41_fresh_install.py": {
+      "runtimePath": "installer/r41_fresh_install.py",
+      "sha256": "dd7fa6010b064cd887cc7298f57b128de7fdbf139f8015757f8e6c5919136c7c"
+    },
+    "desktop/scripts/r41_fresh_install_inputs.py": {
+      "runtimePath": "installer/r41_fresh_install_inputs.py",
+      "sha256": "7e334f5d4e08396db24ae42d333c89bf0a46e9ad3a2d3b825cd91c9209ba1012"
+    },
+    "desktop/scripts/r41_stage_kit.py": {
+      "runtimePath": "installer/r41_stage_kit.py",
+      "sha256": "2066d9a5a05e1d8b33b87f2b7bf72c9267f68ef3c87cecf42b21194752ab51ef"
+    },
+    "desktop/scripts/r41_fresh_hep_db.py": {
+      "runtimePath": "installer/r41_fresh_hep_db.py",
+      "sha256": "f0ecf51386554ff5831faee6415a297f2e3edb1873eb8c1f822fac3a3d59c280"
+    },
+    "desktop/scripts/r41_core_bootstrap_intake.py": {
+      "runtimePath": "installer/r41_core_bootstrap_intake.py",
+      "sha256": "aa738bafa4764f44d6ea6d9d13085486415d7fd1184475d56e9df9d1e6e1c6cd"
+    }
+  },
+  "inputStageSha256": "19979ecb3924ce81966aa0cbe264dfe6157ab32aabcf4d61a76c5efeb3dbba9f",
+  "qualification": "C10 HEP DB bytes retained; Core offline staging only",
+  "releaseReady": false
+}
