@@ -26,6 +26,7 @@ import r41_fresh_hep_db as hep
 import r41_core_bootstrap_intake as core_intake
 import r41_fresh_continuation as continuation
 import r41_core_readback as core_readback
+import r41_application_runtime as application_runtime
 
 LABEL = "com.saber.rehab.fresh-install"
 MIN_FREE = 8 * 1024**3
@@ -83,7 +84,7 @@ def load_inputs(kit, stage, mode, candidate_pin):
           "INSTALL_CANDIDATE_SCOPE")
     # The executed installer and its two dependencies are the exact bytes
     # carried in the verified candidate, not an unrelated source checkout.
-    for n in ("r41_fresh_install.py", "r41_fresh_install_inputs.py", "r41_stage_kit.py", "r41_fresh_hep_db.py", "r41_core_bootstrap_intake.py", "r41_fresh_continuation.py", "r41_core_readback.py"):
+    for n in ("r41_fresh_install.py", "r41_fresh_install_inputs.py", "r41_stage_kit.py", "r41_fresh_hep_db.py", "r41_core_bootstrap_intake.py", "r41_fresh_continuation.py", "r41_core_readback.py", "r41_application_runtime.py"):
         check(sha256(Path(__file__).resolve().parent / n) ==
               sha256(member(kit, "installer/" + n)), "INSTALL_EXECUTED_CODE_MISMATCH")
     check(sha256(member(kit, "image-map.json")) == data["stagedFiles"]["image-map.json"]
@@ -423,6 +424,14 @@ class Installer:
     def read_core_database(self):
         """Read-only stage adapter entry, not an import or admission grant."""
         return core_readback.read_live(self)
+
+    def start_prepared_applications(self, authority, request):
+        """Internal native lifecycle; not an independent CLI authorization.
+
+        Requires the approved provisioner and authority, including an
+        expanded ownership validator for prepared application resources.
+        """
+        return application_runtime.start_next(self, authority, request)
 
     def continue_install(self):
         """Production stage dispatch stays unbound until approved adapters

@@ -30,6 +30,36 @@ These plans are not runnable Compose files, trust decisions or authorization.
 
 ### Post-C11 continuation source (not a new qualified candidate)
 
+The application stage now has a native lifecycle implementation
+`desktop/scripts/r41_application_runtime.py` and the installer method
+`start_prepared_applications(authority, request)`. It consumes an
+already provisioned, approved review deployment; it does not create
+containers, configuration, credentials, listeners, or signed material.
+It checks real image identity and native entrypoints, exact container
+receipts, review-only network, shared Staff namespace, no published
+ports or added privileges, volume slots and private bind paths. It
+preserves both V1 entrypoint requirements and V2 admission, with AI
+disabled. After the formal authority revalidates the real database
+outcomes, license and complete startup configuration, it persists a
+per-service intent and calls only native `docker start <exact-id>`.
+Staff, Core, HEP and Motion proceed in order after native health and
+loopback readback; an already running service is not started again.
+Unknown start outcomes require explicit reconciliation by the same
+authority. Application startup evidence is pre-genesis only:
+Staff TLS validation and each backend's local V2 FROZEN, untrusted,
+revision-zero state. It does not establish authorization or login.
+
+The existing C11 package is unchanged. The production authority and
+the provisioner for Core and application resources, the corresponding
+expanded resource-ownership/recovery checks in the original installer,
+and the V1/V2 signed startup material are still absent. Native image
+metadata on Mac1 confirms all three backend entrypoints require signed
+V1 material. No entrypoint override or signing fallback is introduced.
+The startup function is an internal source method, not a new public
+start command; no production call or successful application startup
+has occurred. Local V2 state after genesis requires separate native
+reconciliation, not re-running this pre-genesis stage.
+
 The Core readback stage now has a concrete read-only implementation in
 `desktop/scripts/r41_core_readback.py` and the installer method
 `read_core_database()`. It uses the project's native MySQL client
@@ -84,7 +114,7 @@ service or identity behavior.
 | --- | --- |
 | Core import | C11 receive-core contract verifies bytes, not import authority. Desktop installers' bootstrap step includes the prior refused migration; no approved fresh import adapter exists. Need an allowed artifact and scoped executor with genuine outcome/readback. |
 | Core readback | Fixed read-only query implementation is present; needs an independently observed import and authenticated access to the exact new Core DB/volume. No live Core review database exists. Actual login denial and full schema qualification remain pending. |
-| Applications | The existing Rust launcher `Service::start_inner` uses its own runtime and calls `upgrade_database`. It is not the authorized R4.1 fixed-target multi-service startup entry. Need a scoped launcher that consumes actual validated DB receipts and verifies all four component identities without reinitializing. |
+| Applications | Fixed-target native startup and readback implementation is present, but unbound. Need the formal provisioner/authority, V1/V2 signed compatibility material, expanded resource/recovery verification and real database outcomes. The old Rust launcher calls `upgrade_database` and is not a substitute. |
 | Owner | `desktop/license-control/cli.mjs bootstrap` is native local interactive enrollment; `serve` and `/owner/console` are the subsequent login entry. Need a verified new deployment, private identity/configuration and local enrollment readback. No credential capture or automatic bootstrap. |
 | V2 | `desktop/license-control/maintenance-v2-control.mjs initialize --config` explicitly refuses with V2_GENESIS_REQUIRES_VERIFIED_INSTALLATION_PLAN. The console does not provide a replacement genesis authority. Need the authorized installer-bound plan and native strong-auth path. Guard unchanged. |
 
