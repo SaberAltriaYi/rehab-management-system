@@ -6,6 +6,8 @@ must already have provided a dedicated DB and its resource receipts.
 """
 import json
 import re
+import os
+import stat
 from pathlib import Path
 from r41_stage_kit import check, sha256, HEX
 from r41_fresh_install_inputs import ledger, NEW
@@ -84,7 +86,7 @@ def validate_rows(raw, expected):
             "installationVerified":False,"genesisAuthorized":False}
 
 
-def read_live(i):
+def target(i, *, diagnostic=False):
     """Use the existing native MySQL client convention, no new credential.
 
     The future authorized import adapter must supply the DB receipt and
@@ -102,7 +104,8 @@ def read_live(i):
     volume=project+"_core-db"
     network=project+"_default"
     receipts=i.state["receipts"]
-    check(i.state.get("continuation",{}).get("steps",{}).get("core_import",{}).get("status")=="DONE",
+    step=i.state.get("continuation",{}).get("steps",{}).get("core_import",{})
+    check(step.get("status") in (("INTENT","OUTCOME_UNKNOWN","DONE") if diagnostic else ("DONE",)),
           "CORE_READBACK_IMPORT_OUTCOME_REQUIRED")
     check(name in receipts and volume in receipts and network in receipts,
           "CORE_READBACK_RESOURCE_RECEIPTS_REQUIRED")
@@ -138,19 +141,79 @@ def read_live(i):
     src=Path(client[0]["Source"].removeprefix("/host_mnt"))
     check(src.is_relative_to(i.root) and src.resolve()==src and src.is_file(),
           "CORE_READBACK_CLIENT_SCOPE")
+    st=src.lstat()
+    check(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid()
+          and st.st_nlink==1 and not st.st_mode & 0o077
+          and 0<st.st_size<=65536,"CORE_READBACK_CLIENT_PRIVATE")
     check(sha256(src)==i.state.get("coreReadbackClientSha256"),
           "CORE_READBACK_CLIENT_DRIFT")
+    # A client file is credentials, not an executable/options channel.
+    # In particular reject includes, init-command, plugin and host overrides.
+    lines=[line.strip() for line in src.read_text().splitlines()
+           if line.strip() and not line.lstrip().startswith(("#",";"))]
+    check(len(lines)==3 and lines[0]=="[client]" and
+          {line.partition("=")[0].strip() for line in lines[1:]}=={"user","password"} and
+          all("=" in line and re.fullmatch(r"[A-Za-z0-9_.@+:/=-]{1,512}",line.partition("=")[2].strip())
+              for line in lines[1:]),
+          "CORE_READBACK_CLIENT_OPTIONS_SCOPE")
+    return name,volume,ident
+
+
+def read_live(i, *, diagnostic=False):
+    name,volume,ident=target(i,diagnostic=diagnostic)
+    p=i.plan
+    receipts=i.state["receipts"]
     expected,manifest=ledger(i.kit)
     # One consistent read-only transaction; no arbitrary statement input.
     sql="START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY;\n"+";\n".join(QUERIES)+";\nROLLBACK;"
-    raw=i.docker("exec",ident,"mysql","--defaults-extra-file="+CLIENT,
+    raw=i.docker("exec",ident,"mysql","--defaults-file="+CLIENT,
+                 "--no-login-paths","--local-infile=0","--skip-reconnect",
                  "--protocol=TCP","--host=127.0.0.1","--database=rehab_core",
                  "--batch","--skip-column-names","--raw","-e",sql)
     result=validate_rows(raw,expected)
     # Recheck identity after the read. Never log raw query output.
-    check(i.inspect("container",name,"{{.Id}}")==ident
-          and i.inspect("volume",volume,"{{.CreatedAt}}")==receipts[volume]["createdAt"],
+    check(target(i,diagnostic=diagnostic)==(name,volume,ident),
           "CORE_READBACK_TARGET_CHANGED")
     return {**result,"operationId":i.state["operationId"],
             "manifestSha256":p["manifestSha256"],"containerId":ident,
             "volumeReceipt":receipts[volume],"migrationManifestSha256":manifest}
+
+
+def reconcile_import(i):
+    """Observe a prior import intent only. No DDL/DML, retry or stage grant.
+
+    Absence of a container does not prove that its persistent volume is
+    empty. Even a complete structural readback cannot establish the
+    identity or outcome of an authorized importer. The formal authority
+    must reconcile the original invocation and any active writes.
+    """
+    check(i.plan["mode"]=="review" and i.project==NEW["review"]
+          and i.root==Path.home()/"my-project/rehab-runtime"/i.project
+          and i.state["phase"]=="WAITING_CORE_BOOTSTRAP",
+          "CORE_RECONCILE_SCOPE")
+    steps=i.state.get("continuation",{}).get("steps",{})
+    step=steps.get("core_import",{})
+    check(step.get("status") in ("INTENT","OUTCOME_UNKNOWN","DONE")
+          and HEX.fullmatch(step.get("requestId",""))
+          and i.state.get("coreDeliveryReceipt")
+          and "applications" not in steps,"CORE_RECONCILE_PRIOR_INTENT_REQUIRED")
+    i.check_resources()
+    result={"requestId":step["requestId"],"operationId":i.state["operationId"],
+            "scope":"READ_ONLY_IMPORT_DIAGNOSTIC","importCompletionAuthorized":False,
+            "retryAuthorized":False,"applicationStartupAllowed":False,
+            "genesisAuthorized":False}
+    name=i.project+"-core-db-1"
+    if name not in i.names("container"):
+        return {**result,"status":"NO_CONTAINER_OBSERVED_VOLUME_NOT_QUALIFIED"}
+    ident=i.state["receipts"].get(name,{}).get("id")
+    check(isinstance(ident,str) and HEX.fullmatch(ident),"CORE_RECONCILE_RECEIPT_REQUIRED")
+    state=i.inspect("container",ident,"{{.State.Status}}")
+    result.update(containerId=ident,containerState=state)
+    if state!="running":
+        return {**result,"status":"CONTAINER_NOT_RUNNING_IMPORT_UNCONFIRMED"}
+    try:
+        evidence=read_live(i,diagnostic=True)
+    except Exception:
+        return {**result,"status":"STRUCTURAL_READBACK_INCOMPLETE_OR_UNAVAILABLE"}
+    return {**result,"status":"STRUCTURE_MATCHES_IMPORT_OUTCOME_UNCONFIRMED",
+            "structuralReadbackSha256":digest(evidence)}

@@ -10,6 +10,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 from pathlib import Path
 import time
 from r41_stage_kit import check, HEX, sha256
@@ -27,6 +28,8 @@ LABEL = "com.saber.rehab.fresh-install"
 COMMON_BINDS = (
     ("policy", "/run/r8-policy", True),
     ("v2-policy", "/run/r41-v2-policy", True),
+    ("v2-policy-authority", "/run/r41-v2-policy-authority", True),
+    ("v2-policy-peers", "/run/r41-v2-policy-peers", True),
     ("v2-public.pem", "/run/r41-v2-public.pem", True),
 )
 MATERIAL_MEMBERS = {
@@ -59,7 +62,10 @@ def application_binds(root, service):
         specs=(("tls","/etc/nginx/tls",True),
                ("nginx.conf","/etc/nginx/conf.d/default.conf",True))
     else:
-        specs=COMMON_BINDS+((f"v2-state/{service}","/run/r41-v2-state",False),)
+        # The native V2 readers resolve authority and peers as siblings
+        # of the policy directory. Every peer sees the same checkpoint
+        # through a read-only view; only its own directory is writable.
+        specs=COMMON_BINDS+((f"v2-policy-peers/{service}","/run/r41-v2-state",False),)
         if service=="core":
             specs+=(("core-key","/run/r8-key",True),)
         elif service=="hep":
@@ -100,7 +106,26 @@ def configuration_files(i, *, allow_started_state=False):
                 check(allow_started_state or not any(p.iterdir()),"APP_CREATE_STATE_NOT_EMPTY")
                 continue
             rel=p.relative_to(root).as_posix()
-            if rel in MATERIAL_MEMBERS or rel=="v2-policy":
+            if rel=="v2-policy-peers":
+                private_material(p,root,directory=True)
+                check({c.name for c in p.iterdir()}=={"owner","core","hep","motion"},
+                      "APP_CREATE_PEER_DIRECTORY_SET")
+                for c in p.iterdir():
+                    private_material(c,root,directory=True)
+                    check(allow_started_state or not any(c.iterdir()),"APP_CREATE_STATE_NOT_EMPTY")
+            elif rel=="v2-policy":
+                private_material(p,root,directory=True)
+                # The genuine coordinator creates commands.v2 and
+                # publishes the first head only through verified genesis.
+                check({c.name for c in p.iterdir()}<= {"commands.v2"},
+                      "APP_CREATE_V2_PREGENESIS_POLICY")
+                if (p/"commands.v2").exists():
+                    private_material(p/"commands.v2",root,directory=True)
+                    check(not any((p/"commands.v2").iterdir()),"APP_CREATE_V2_PREGENESIS_POLICY")
+            elif rel=="v2-policy-authority":
+                private_material(p,root,directory=True)
+                check(not any(p.iterdir()),"APP_CREATE_V2_PREGENESIS_AUTHORITY")
+            elif rel in MATERIAL_MEMBERS:
                 private_material(p,root,directory=True)
                 files=list(p.iterdir())
                 expected=MATERIAL_MEMBERS.get(rel,set())
@@ -137,7 +162,7 @@ def validate_application_environment(i, service, deployment):
         "REHAB_MAINTENANCE_V2_ENABLED":"true",
         "REHAB_MAINTENANCE_V2_DIRECTORY":"/run/r41-v2-policy",
         "REHAB_MAINTENANCE_V2_PUBLIC_KEY_FILE":"/run/r41-v2-public.pem",
-        "REHAB_MAINTENANCE_V2_STATE_FILE":"/run/r41-v2-state/state.json",
+        "REHAB_MAINTENANCE_V2_STATE_FILE":"/run/r41-v2-state/checkpoint.json",
         "REHAB_MAINTENANCE_V2_DEPLOYMENT":deployment,
         "OPENAI_ENABLE_AI_ANALYSIS":"false",
     }
@@ -184,6 +209,59 @@ def validate_environment_set(i, deployment):
           and core["HEP_ONBOARDING_TOKEN"]==hep["HEP_ONBOARDING_TOKEN"]
           and core["REHAB_CORE_BRIDGE_TOKEN"]==motion["REHAB_CORE_BRIDGE_TOKEN"],
           "APP_CREATE_BRIDGE_CONFIGURATION_MISMATCH")
+
+
+def validate_signed_material(i):
+    """Verify supplied bytes with native crypto; never issue a policy/key.
+
+    The existing provider's independent provenance and authorization are
+    still required. Matching a supplied public key is not proof of trust.
+    This check only admits cryptographic consistency and a restrictive
+    pre-genesis V1 mode; V2 remains subject to its original coordinator.
+    """
+    root=i.root/"application-config"
+    node=Path("/usr/local/bin/node").resolve()
+    check(node.is_file() and node.name=="node","APP_CREATE_NATIVE_NODE_REQUIRED")
+    # Same exact-byte Ed25519 format and bounds as v6-maintenance.mjs.
+    # No provider-controlled code, arguments other than fixed file paths,
+    # network requests, key generation or certificate trust changes.
+    code=r"""
+const {readFileSync:read}=require('node:fs');
+const {createPublicKey,createPrivateKey,verify,X509Certificate}=require('node:crypto');
+const {join}=require('node:path');
+const root=process.argv[1];
+function requireCheck(v){if(!v)throw Error('invalid')}
+function key(path){
+  const pem=read(join(root,path),'utf8');
+  requireCheck(/^-----BEGIN PUBLIC KEY-----[\s\S]+-----END PUBLIC KEY-----\s*$/.test(pem));
+  const k=createPublicKey(pem);
+  requireCheck(k.asymmetricKeyType==='ed25519');
+  return k;
+}
+try {
+  const v1=key('policy/public.pem');
+  key('v2-public.pem');
+  const body=read(join(root,'policy/policy.json'));
+  const text=read(join(root,'policy/policy.sig'),'ascii').trim();
+  requireCheck(body.length>=100&&body.length<=16384&&/^[A-Za-z0-9+/]{86}==$/.test(text));
+  const signature=Buffer.from(text,'base64');
+  requireCheck(signature.length===64&&signature.toString('base64')===text&&verify(null,body,v1,signature));
+  const policy=JSON.parse(body.toString('utf8')),now=Math.floor(Date.now()/1000);
+  requireCheck(policy.schema==='rehab.v6.maintenance/1'&&policy.mode==='FROZEN'&&
+    /^[A-Za-z0-9_-]{8,80}$/.test(policy.window??'')&&Number.isSafeInteger(policy.revision)&&
+    policy.revision>0&&Number.isSafeInteger(policy.expires_epoch)&&
+    policy.expires_epoch>now&&policy.expires_epoch<=now+7200);
+  const ca=new X509Certificate(read(join(root,'tls/ca.crt')));
+  const leaf=new X509Certificate(read(join(root,'tls/server.crt')));
+  const valid=c=>Date.parse(c.validFrom)<=Date.now()&&Date.parse(c.validTo)>Date.now();
+  requireCheck(ca.ca&&!leaf.ca&&valid(ca)&&valid(leaf)&&ca.verify(ca.publicKey)&&
+    leaf.checkIssued(ca)&&leaf.verify(ca.publicKey)&&leaf.checkIP('127.0.0.1')&&
+    leaf.checkHost('localhost')&&leaf.checkPrivateKey(createPrivateKey(read(join(root,'tls/server.key')))));
+}catch{process.exit(1)}
+"""
+    env={k:os.environ[k] for k in ("HOME","PATH","TMPDIR","LANG","LC_ALL") if k in os.environ}
+    p=subprocess.run([str(node),"-e",code,str(root)],env=env,capture_output=True,timeout=15)
+    check(p.returncode==0,"APP_CREATE_SIGNED_MATERIAL_INVALID")
 
 
 def native_create_args(i, service, declaration):

@@ -651,6 +651,7 @@ class Installer:
               and self.state.get("applicationConfiguration",configuration)==configuration,
               "APP_CREATE_CONFIGURATION_CHANGED")
         application_runtime.validate_environment_set(self,deployment)
+        application_runtime.validate_signed_material(self)
         self.check_resources()
         check(set(self.volume_names+[self.network])<=set(self.state["receipts"]),
               "APP_CREATE_PREPARED_STORAGE_REQUIRED")
@@ -713,6 +714,7 @@ class Installer:
                     allow_started_state=bool(self.state.get("applicationStartIntents")))==config["files"],
                   "APP_CREATE_CONFIGURATION_DRIFT")
             application_runtime.validate_environment_set(self,config["deployment"])
+            application_runtime.validate_signed_material(self)
             for service in application_runtime.ORDER:
                 name=self.project+"-"+service+"-1"
                 ident=self.state["receipts"][name]["id"]
@@ -739,6 +741,7 @@ class Installer:
         return continuation.advance(self.state,self.save,
                     continuation.UnboundAuthority(),revalidate,
                     native_readback=self.read_core_database,
+                    native_reconcile=lambda:core_readback.reconcile_import(self),
                     native_create=self.prepare_application_resources,
                     native_start=self.start_prepared_applications)
 

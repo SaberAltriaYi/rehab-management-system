@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from r41_application_runtime import (ORDER, start_next, review_scope, probe,
     application_binds, native_create_args, configuration_files,
-    validate_application_environment)
+    validate_application_environment, validate_signed_material)
 from r41_fresh_install_inputs import NEW
 
 
@@ -131,7 +131,7 @@ class NativeCreationTest(unittest.TestCase):
             "REHAB_MAINTENANCE_V2_ENABLED":"true",
             "REHAB_MAINTENANCE_V2_DIRECTORY":"/run/r41-v2-policy",
             "REHAB_MAINTENANCE_V2_PUBLIC_KEY_FILE":"/run/r41-v2-public.pem",
-            "REHAB_MAINTENANCE_V2_STATE_FILE":"/run/r41-v2-state/state.json",
+            "REHAB_MAINTENANCE_V2_STATE_FILE":"/run/r41-v2-state/checkpoint.json",
             "REHAB_MAINTENANCE_V2_DEPLOYMENT":self.deployment,
             "OPENAI_ENABLE_AI_ANALYSIS":"false",
             "REHAB_CORE_BRIDGE_TOKEN":"INERT_PARSER_TEST_ONLY"}
@@ -144,6 +144,12 @@ class NativeCreationTest(unittest.TestCase):
     def test_missing_config_material_is_not_admitted(self):
         with self.assertRaisesRegex(ValueError,"APP_CREATE_MATERIAL_REQUIRED"):
             configuration_files(self.i)
+
+    def test_real_native_crypto_rejects_missing_material(self):
+        # Native Node crypto executes against an empty private test
+        # directory. No signing fixture or trusted credential is created.
+        with self.assertRaisesRegex(ValueError,"APP_CREATE_SIGNED_MATERIAL_INVALID"):
+            validate_signed_material(self.i)
 
     def test_native_create_no_arbitrary_command_or_published_ports(self):
         for service in ORDER:
@@ -165,6 +171,15 @@ class NativeCreationTest(unittest.TestCase):
         declaration["binds"][0]["source"]="/tmp/foreign"
         with self.assertRaisesRegex(ValueError,"APP_CREATE_FIXED_BINDS_REQUIRED"):
             native_create_args(self.i,"staff",declaration)
+
+    def test_native_v2_authority_and_peer_layout(self):
+        for s in ("core","hep","motion"):
+            mounts={b["destination"]:b for b in application_binds(self.config,s)}
+            self.assertTrue(mounts["/run/r41-v2-policy-authority"]["readOnly"])
+            self.assertTrue(mounts["/run/r41-v2-policy-peers"]["readOnly"])
+            self.assertFalse(mounts["/run/r41-v2-state"]["readOnly"])
+            self.assertEqual(Path(mounts["/run/r41-v2-state"]["source"]),
+                             Path(mounts["/run/r41-v2-policy-peers"]["source"])/s)
 
     def test_inert_motion_env_parser(self):
         self.write_env()

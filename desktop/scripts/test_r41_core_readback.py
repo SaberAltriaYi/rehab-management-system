@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
-from r41_core_readback import validate_rows, read_live, REQUIRED_INDEXES, REQUIRED_COLUMNS, QUERIES
+from r41_core_readback import validate_rows, read_live, reconcile_import, REQUIRED_INDEXES, REQUIRED_COLUMNS, QUERIES
 from r41_fresh_install_inputs import NEW
 
 
@@ -97,6 +97,24 @@ class CoreReadbackTest(unittest.TestCase):
               docker=Mock(),inspect=Mock())
         with self.assertRaisesRegex(ValueError,"CORE_READBACK_IMPORT_OUTCOME_REQUIRED"):
             read_live(i)
+        i.docker.assert_not_called()
+        i.inspect.assert_not_called()
+
+
+    def test_no_container_does_not_authorize_retry(self):
+        p={"mode":"review","project":NEW["review"]}
+        i=SimpleNamespace(plan=p,project=p["project"],
+              root=Path.home()/"my-project/rehab-runtime"/p["project"],
+              state={"plan":p,"phase":"WAITING_CORE_BOOTSTRAP","receipts":{},
+                     "operationId":"0"*32,"coreDeliveryReceipt":{"inert":True},
+                     "continuation":{"steps":{"core_import":{"status":"OUTCOME_UNKNOWN",
+                                                            "requestId":"a"*64}}}},
+              check_resources=Mock(),names=Mock(return_value=set()),
+              docker=Mock(),inspect=Mock())
+        r=reconcile_import(i)
+        self.assertEqual(r["status"],"NO_CONTAINER_OBSERVED_VOLUME_NOT_QUALIFIED")
+        self.assertFalse(r["retryAuthorized"])
+        self.assertFalse(r["importCompletionAuthorized"])
         i.docker.assert_not_called()
         i.inspect.assert_not_called()
 

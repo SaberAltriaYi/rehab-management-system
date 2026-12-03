@@ -30,6 +30,56 @@ These plans are not runnable Compose files, trust decisions or authorization.
 
 ### Post-C11 continuation source (not a new qualified candidate)
 
+Core import reconciliation now has a real read-only diagnostic path in
+`r41_core_readback.py`, wired through the existing continuation driver.
+For a previous recorded import intent and an uncertain or failed
+authority observation, it rechecks the existing locked resource
+ownership, records the actual target's observed container state, and,
+when that target is running with the operation-bound private client
+configuration, attempts the original fixed read-only schema qualification.
+It never creates a database, changes data, reads patient record contents,
+invokes an importer, promotes the stage to DONE, or declares a retry
+authorized. An absent container does not prove an empty volume; even
+matching structure is not proof of the original import invocation's
+outcome. In-progress observations still wait. Once an application
+intent exists, the empty-database predicate is no longer used.
+The production driver requires authoritative reconciliation instead of
+automatically replaying Core import. The client config is confined to
+the new runtime, regular single-link private file, pinned bytes and
+only user/password options. Native MySQL uses the fixed read-only
+transaction, exclusive defaults file, no login paths, no local infile,
+and no reconnect; the target and client binding are checked before
+and after the read. The actual pinned MySQL 8.4.10 client accepts the
+additional options; no Core server or import has been executed.
+
+Application configuration now follows the native V2 policy readers'
+sibling-directory and checkpoint contract: read-only
+`v2-policy-authority` and `v2-policy-peers` are exposed beside the
+policy directory. The peer tree contains exactly owner/core/hep/motion.
+Each backend's own peer directory is separately mounted writable at
+`/run/r41-v2-state`, with `checkpoint.json` as the state filename.
+This provides the same file to the local reader and the other peers'
+read-only view, rather than independent unobservable state files.
+Only the legitimate coordinator may publish commands, heads or
+genesis. Initial directories must be empty (an empty commands.v2
+directory is allowed); no preexisting authority head is adopted.
+
+The private configuration check also performs actual local native
+Node crypto verification of the supplied V1 Ed25519 exact-byte
+signature, restrictive FROZEN mode and valid policy window, V2 public
+key type, and TLS CA/leaf validity, signature, localhost identities and
+leaf key matching. It issues no signatures, credentials or certificates,
+and does not install trust. A self-consistent key/signature is not
+independent provenance or an installation/maintenance grant. The
+formal configuration provider must still supply and authorize the
+actual deployment-bound material. The host Node path, conservative
+certificate/client formats, and expiring V1 policy require validation
+against that provider and final package; renewal/rebinding on expiry
+is not implemented. Only the missing-material rejection was exercised
+with native crypto on Mac1. No genuine production signed inputs are
+available for a positive integration test. All creation/start/genesis
+checks remain in force.
+
 The installer now also implements native **stopped** application
 container creation through `prepare_application_resources()` and the
 original `resource()` helper. It is dispatched in the same continuation
@@ -45,8 +95,8 @@ contract, not an assertion that an existing provider supplies it:
 `<new-runtime>/application-config/` contains the actual TLS
 CA/leaf/key, the full approved Staff nginx configuration, V1
 policy/signature/public key, Core JWT key, HEP truststore, V2 public key,
-initial empty V2 policy directory, initially empty separate backend
-state directories, and private core/hep/motion env files. The actual
+initial V2 policy/authority directories and empty separate peer
+checkpoint directories, and private core/hep/motion env files. The actual
 formal provider must validate provenance, legitimate signatures,
 identity and the full runtime configuration, then supply an
 operation/request-bound `rehab.r41.application-config/1` observation

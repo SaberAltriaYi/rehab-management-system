@@ -251,5 +251,22 @@ class ContinuationTest(unittest.TestCase):
             i.cleanup()
 
 
+    def test_native_diagnostic_cannot_authorize_retry(self):
+        self.authority.raise_on_begin=True
+        self.assertEqual(self.run_stage()["status"],"UNKNOWN")
+        self.reload()
+        self.authority.status["core_import"]="RETRYABLE"
+        entry=self.state["continuation"]["steps"]["core_import"]
+        diagnostic={"requestId":entry["requestId"],"operationId":self.state["operationId"],
+                    "status":"STRUCTURE_MATCHES_IMPORT_OUTCOME_UNCONFIRMED",
+                    "importCompletionAuthorized":False,"retryAuthorized":False}
+        observer=Mock(return_value=diagnostic)
+        r=advance(self.state,self.save,self.authority,self.revalidate,native_reconcile=observer)
+        self.assertEqual(r["reason"],"CORE_IMPORT_REQUIRES_AUTHORITATIVE_RECONCILIATION")
+        self.assertEqual(entry["status"],"OUTCOME_UNKNOWN")
+        self.assertEqual(len(self.authority.calls),1)
+        self.assertEqual(entry["lastDiagnostic"],diagnostic)
+
+
 if __name__=="__main__":
     unittest.main()

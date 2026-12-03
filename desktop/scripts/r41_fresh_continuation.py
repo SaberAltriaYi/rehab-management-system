@@ -72,7 +72,8 @@ class UnboundAuthority:
 
 
 def advance(state, save, authority, revalidate_delivery, *,
-            native_readback=None, native_create=None, native_start=None):
+            native_readback=None, native_create=None, native_start=None,
+            native_reconcile=None):
     """Advance only from independently observed, operation-bound outcomes.
 
     The injected authority interface is an internal implementation seam,
@@ -143,6 +144,25 @@ def advance(state, save, authority, revalidate_delivery, *,
             continue
         observation=authority.observe(stage,request)
         status=observation.get("status")
+        if stage=="core_import" and entry is not None and "applications" not in steps and native_reconcile is not None and status in (
+                "UNAVAILABLE","UNKNOWN","FAILED","NOT_STARTED","RETRYABLE"):
+            # Read-only diagnosis is deliberately not an importer receipt.
+            # Even an apparently complete schema cannot advance this
+            # stage or justify replay of an interrupted import.
+            if status!="UNAVAILABLE":
+                check(observation.get("requestId")==request_id,
+                      "CONTINUATION_OBSERVATION_MISMATCH")
+            evidence=native_reconcile()
+            check(evidence.get("requestId")==request_id and
+                  evidence.get("operationId")==key["operationId"] and
+                  evidence.get("importCompletionAuthorized") is False and
+                  evidence.get("retryAuthorized") is False,
+                  "CONTINUATION_CORE_DIAGNOSTIC_SCOPE")
+            entry["lastDiagnostic"]=evidence
+            save()
+            return {"stage":stage,"status":"BLOCKED",
+                    "reason":"CORE_IMPORT_REQUIRES_AUTHORITATIVE_RECONCILIATION",
+                    "diagnostic":evidence}
         if status=="UNAVAILABLE":
             return {"stage":stage,"status":"BLOCKED","reason":blocked}
         # Every other observation is scoped to the exact idempotency key.
