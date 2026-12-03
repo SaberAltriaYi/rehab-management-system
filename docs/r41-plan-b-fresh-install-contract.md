@@ -30,6 +30,28 @@ These plans are not runnable Compose files, trust decisions or authorization.
 
 ### Post-C11 continuation source (not a new qualified candidate)
 
+The Core readback stage now has a concrete read-only implementation in
+`desktop/scripts/r41_core_readback.py` and the installer method
+`read_core_database()`. It uses the project's native MySQL client
+configuration convention and a fixed transaction of SELECT statements,
+not arbitrary SQL or a migration. It confines access to the exact new
+review project, pinned image, operation-owned container/volume/network
+receipts and a private, digest-pinned read-only client configuration.
+The official import adapter must first provide those actual resources,
+the trusted client configuration, and its independently observed import
+outcome. No old DB, new credential or authorization is accessed here.
+It checks the actual identity, all 50 version/checksum/path tuples, the
+19 baseline flags, the existing builder's 1/0/1 sanitized aggregate,
+11 required primary/unique indexes including column ordering and absence
+of prefix truncation, and seven required business columns. This is a
+pre-application structural readback only, not complete schema proof,
+an actual administrator login denial or clinical write acceptance.
+The production continuation still has no bound import adapter, so
+the new readback method has not run on an actual Core database.
+After applications start, an eventual authority must reconcile the
+original pre-application receipt with current resource identity, not
+expect a used database to remain empty or rerun initialization.
+
 The continuation source integrates a new `continue-install` action with
 the existing private review journal. C11's built kit remains immutable.
 The successor builder is reserved for new payload bytes; no successor
@@ -61,7 +83,7 @@ service or identity behavior.
 | Step | Existing interface and missing requirement |
 | --- | --- |
 | Core import | C11 receive-core contract verifies bytes, not import authority. Desktop installers' bootstrap step includes the prior refused migration; no approved fresh import adapter exists. Need an allowed artifact and scoped executor with genuine outcome/readback. |
-| Core readback | Need authenticated read-only access to the new exact Core DB/volume and evidence of 50 migrations, 19 baseline entries, necessary schema/constraints, disabled default administrator and zero patient data. No live Core review database exists. |
+| Core readback | Fixed read-only query implementation is present; needs an independently observed import and authenticated access to the exact new Core DB/volume. No live Core review database exists. Actual login denial and full schema qualification remain pending. |
 | Applications | The existing Rust launcher `Service::start_inner` uses its own runtime and calls `upgrade_database`. It is not the authorized R4.1 fixed-target multi-service startup entry. Need a scoped launcher that consumes actual validated DB receipts and verifies all four component identities without reinitializing. |
 | Owner | `desktop/license-control/cli.mjs bootstrap` is native local interactive enrollment; `serve` and `/owner/console` are the subsequent login entry. Need a verified new deployment, private identity/configuration and local enrollment readback. No credential capture or automatic bootstrap. |
 | V2 | `desktop/license-control/maintenance-v2-control.mjs initialize --config` explicitly refuses with V2_GENESIS_REQUIRES_VERIFIED_INSTALLATION_PLAN. The console does not provide a replacement genesis authority. Need the authorized installer-bound plan and native strong-auth path. Guard unchanged. |

@@ -36,7 +36,7 @@ def build(parent, inputs, output):
         check(sha256(kit/"install-inputs/fresh-inputs.json")==STAGE_PIN,"C9_STAGE_DRIFT")
         sources = {}
         for n in ("r41_fresh_install.py", "r41_fresh_install_inputs.py", "r41_stage_kit.py",
-                  "r41_fresh_hep_db.py", "r41_core_bootstrap_intake.py", "r41_fresh_continuation.py"):
+                  "r41_fresh_hep_db.py", "r41_core_bootstrap_intake.py", "r41_fresh_continuation.py", "r41_core_readback.py"):
             src, dst = scripts / n, kit / "installer" / n
             shutil.copyfile(src, dst)
             sources[str(src.relative_to(repo))] = {"runtimePath": "installer/" + n,
