@@ -31,6 +31,7 @@ SCHEMA = "rehab.r41.install-journal/1"
 PARENT_PIN = "fa6d7659d54470710f50c448f35df1b67da970afa2812e5707337269e7f14ec0"
 C8_PIN = "556e51fd9ff37304b18d21a31fd52410894777a403db7eb4394c10094d96ddf5"
 C9_PIN = "613328831d78f5670aa445431dd7a2ebbad30b14fb038c2539bd5c18de1bccbc"
+C10_PIN = "76800568c15f295902ac46cbfbfd2a2ea57444af4a279357295c5a28e082b207"
 STAGE_PIN = "19979ecb3924ce81966aa0cbe264dfe6157ab32aabcf4d61a76c5efeb3dbba9f"
 
 
@@ -72,8 +73,8 @@ def load_inputs(kit, stage, mode, candidate_pin):
           "INSTALL_PARENT_PIN_MISMATCH")
     m = json.loads(member(stage, "release-manifest.json").read_text())
     candidate, _ = verify_kit(kit, candidate_pin)
-    check(candidate["candidateId"] == "R4.1-20261203-C10" and
-          candidate["parentCandidate"] == {"id": "R4.1-20261203-C9", "manifestSha256": C9_PIN}
+    check(candidate["candidateId"] == "R4.1-20261203-C11" and
+          candidate["parentCandidate"] == {"id": "R4.1-20261203-C10", "manifestSha256": C10_PIN}
           and candidate["releaseReady"] is False
           and candidate["installKit"]["freshInstallerPhase"] == "HEP_DB_ONLY",
           "INSTALL_CANDIDATE_SCOPE")
@@ -254,6 +255,8 @@ class Installer:
             check(old["candidateId"] == "R4.1-20261202-C8", "INSTALL_CLOSED_CANDIDATE")
         elif old.get("manifestSha256") == C9_PIN:
             check(old["candidateId"] == "R4.1-20261203-C9", "INSTALL_CLOSED_CANDIDATE")
+        elif old.get("manifestSha256") == C10_PIN:
+            check(old["candidateId"] == "R4.1-20261203-C10", "INSTALL_CLOSED_CANDIDATE")
         else:
             check(old.get("manifestSha256") == self.candidate_pin and
                   old.get("candidateId") == self.plan["candidateId"],
@@ -473,7 +476,7 @@ class Installer:
 def main():
     os.umask(0o077)
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action", choices=["prepare", "status", "cleanup", "receive-core"])
+    p.add_argument("action", choices=["prepare", "status", "cleanup", "stage-core", "receive-core"])
     p.add_argument("--kit", type=Path, required=True)
     p.add_argument("--manifest-sha256", required=True)
     p.add_argument("--mode", choices=NEW, required=True)
@@ -487,6 +490,15 @@ def main():
           (a.action == "prepare" and a.mode == "review"), "INSTALL_INTERRUPT_SCOPE")
     check(not a.new_review_operation or (a.action == "prepare" and a.mode == "review"),
           "INSTALL_NEW_OPERATION_SCOPE")
+    inbox=Path.home()/"my-project/rehab-runtime/rehab-r41-core-delivery"
+    if a.action=="stage-core":
+        check(a.mode=="review","CORE_STAGE_REVIEW_ONLY")
+        plan=load_inputs(a.kit,a.kit/"install-inputs",a.mode,a.manifest_sha256)
+        check(a.core_delivery is not None,"CORE_DELIVERY_DIRECTORY_REQUIRED")
+        result=core_intake.stage_delivery(a.kit,a.core_delivery,
+                   a.core_bootstrap_sha256,a.core_receipt_sha256,plan,inbox)
+        print(json.dumps(result,indent=2))
+        return 3
     i = Installer(a.kit, a.kit / "install-inputs", a.mode, a.manifest_sha256,
                   interrupt=a.review_interrupt_after_create, new_review=a.new_review_operation)
     if a.action != "prepare":
@@ -502,7 +514,9 @@ def main():
             check(i.state["phase"]=="WAITING_CORE_BOOTSTRAP" and i.state.get("hepDatabaseReceipt"),
                   "CORE_RECEIVE_REQUIRES_HEP_READY")
             check(a.core_delivery is not None, "CORE_DELIVERY_DIRECTORY_REQUIRED")
-            r=core_intake.receive(i.kit,a.core_delivery,a.core_bootstrap_sha256,
+            staged=core_intake.stage_delivery(i.kit,a.core_delivery,
+                                  a.core_bootstrap_sha256,a.core_receipt_sha256,i.plan,inbox)
+            r=core_intake.receive(i.kit,Path(staged["deliveryPath"]),a.core_bootstrap_sha256,
                                   a.core_receipt_sha256,i.plan,i.state["operationId"])
             check(i.state.get("coreDeliveryReceipt",r)==r,"CORE_DELIVERY_CONFLICT")
             i.state["coreDeliveryReceipt"]=r
